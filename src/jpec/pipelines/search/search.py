@@ -2,7 +2,7 @@ r"""Run the complex TwoSpect search over the jobs of a setup.
 
 Usage:
 
-  jpec search --setup setup/search_setup.json --jobs 0 1 --platform gpu \
+  jpec search --setup setup/runs/<campaign>/search_setup.json --jobs 0 1 --platform gpu \
       --output results --progress-minutes 10
 """
 

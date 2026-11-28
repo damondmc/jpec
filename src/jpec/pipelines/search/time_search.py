@@ -2,8 +2,8 @@ r"""Time each search loop stage on one sky point, for the rates jobs are priced 
 
 Usage:
 
-  jpec time-search --setup setup/search_setup.json --platform gpu --batches 3 \
-      --repeats 3 --output results
+  jpec time-search --setup setup/runs/<campaign>/search_setup.json --platform gpu \
+      --batches 3 --repeats 3 --output results
 """
 
 import argparse
@@ -114,9 +114,12 @@ def run(args: argparse.Namespace) -> None:
     # its overlap multiply-adds over the windows widened by n_pad, and its orbital
     # phases evaluated
     match_fit_seconds, match_fit_work = [], []
-    for batch_idx, batch in enumerate(
-        layout.template_batches[: args.n_period_batches_timed]
-    ):
+    # the batches timed, spread evenly from the job's first to its last, the
+    # shallowest to the deepest
+    evenly_spaced = np.linspace(0, n_period_batches - 1, args.n_period_batches_timed)
+    timed_batch_idxs = np.unique(evenly_spaced.round().astype(int))
+    for batch_idx in timed_batch_idxs.tolist():
+        batch = layout.template_batches[batch_idx]
         transform = partial(
             band_search.transform,
             weighted_excess_power=weighted_excess_power,
@@ -279,6 +282,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         dest="n_period_batches_timed",
         type=int,
         default=3,
-        help="period batches timed",
+        help="period batches timed, spread evenly from the job's first to its last",
     )
     parser.add_argument("--repeats", type=int, default=3, help="timed calls per stage")

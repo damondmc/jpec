@@ -3,8 +3,8 @@ r"""Prepare an injection run: the band, its files, and the bank at one mismatch.
 Usage:
 
   jpec injection-setup examples/injection.yaml \
-      --sft-metadata setup/sfdb_204_metadata.json --mismatch 0.8 \
-      --output setup/injection_204_mu0.8_setup.json
+      --sft-metadata setup/metadata/o4a_sfdb/sfdb_204_metadata.json --mismatch 0.8 \
+      --output setup/runs/<campaign>/injection_204_mu0.8_setup.json
 """
 
 import argparse
@@ -122,6 +122,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--output",
-        default="setup/injection_setup.json",
+        default="setup/runs/injection_setup.json",
         help="JSON file the setup is written to",
     )

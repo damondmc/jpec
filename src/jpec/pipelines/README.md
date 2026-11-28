@@ -2,7 +2,8 @@
 
 The `jpec` command, installed with the package: one subcommand per step of a search or an
 injection run over real SFTs, and `time-search` to measure the rates jobs are priced at. For `check-sft`, `search-setup` and
-`injection-setup`, `--output` is the JSON file written, by default under `setup/`; for `search`,
+`injection-setup`, `--output` is the JSON file written, by default under `setup/metadata/`
+for the SFT metadata and `setup/runs/` for a setup; for `search`,
 `time-search` and `sensitivity` it is the directory the JSON result is written into, by default
 `results/`. Each command also writes a time-stamped log of its run next to its output. The defaults
 are relative to the directory a command is run from, so a run lives in its own directory or
@@ -36,9 +37,9 @@ directory and set `sft_glob` to the files.
 From the run's directory, with jpec installed into its environment:
 
 ```
-jpec check-sft "data/*.sft" --window tukey 0.5 --output setup/sft_metadata.json
-jpec search-setup search.yaml --sft-metadata setup/sft_metadata.json --timing results/time_search_gpu_<host>.json
-jpec search --setup setup/search_setup.json --platform gpu
+jpec check-sft "/path/to/sfts/*.sft" --window tukey 0.5 --output setup/metadata/sft_metadata.json
+jpec search-setup search.yaml --sft-metadata setup/metadata/sft_metadata.json --timing results/time_search_gpu_<host>.json
+jpec search --setup setup/runs/search_setup.json --platform gpu
 ```
 
 The config's `compute.job_f0_width` and `compute.job_period_cuts` cut the box into jobs, and
@@ -48,9 +49,9 @@ setup without one, which prices the memory only, time its first job, and make th
 with that timing:
 
 ```
-jpec search-setup search.yaml --sft-metadata setup/sft_metadata.json
-jpec time-search --setup setup/search_setup.json --platform gpu
-jpec search-setup search.yaml --sft-metadata setup/sft_metadata.json --timing results/time_search_gpu_<host>.json
+jpec search-setup search.yaml --sft-metadata setup/metadata/sft_metadata.json
+jpec time-search --setup setup/runs/search_setup.json --platform gpu
+jpec search-setup search.yaml --sft-metadata setup/metadata/sft_metadata.json --timing results/time_search_gpu_<host>.json
 ```
 
 `python -m jpec.pipelines.cli` runs the same command as `jpec`.

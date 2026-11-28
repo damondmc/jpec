@@ -2,9 +2,8 @@ r"""Sensitivity depth of the search on real SFTs, measured by injection.
 
 Usage:
 
-  jpec sensitivity --setup setup/injection_204_mu0.8_setup.json --platform gpu \
-      --seed 0 \
-      --output results
+  jpec sensitivity --setup setup/runs/<campaign>/injection_204_mu0.8_setup.json \
+      --platform gpu --seed 0 --output results
 """
 
 import argparse

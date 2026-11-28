@@ -112,7 +112,7 @@ class SearchLoopConfig(BaseModel):
     # f0 points matched at once
     f0_batch_size: int = Field(default=32, ge=1)
     # f0 bin fractions across one bin the templates are built at
-    n_f0_bin_fractions: int = Field(default=8, ge=1)
+    n_f0_bin_fractions: int = Field(default=4, ge=1)
     # share of each modulation depth's harmonics matched
     harmonic_fraction: float = Field(default=1.0, gt=0.0, le=1.0)
     # largest mismatch the orbital phase grid may leave
