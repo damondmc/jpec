@@ -145,7 +145,7 @@ def test_lvk_production_taper_is_rectangular_for_our_purposes():
     """beta = 0.001 is the LAL default: 4e-4 from no window at all.
 
     Small enough that a rectangular template matches such data to 1.0000, which
-    is why the SFTs in `data/` need no Tukey kernel.
+    is why the standard LVK SFTs (1800 s, Tukey 0.001) need no Tukey kernel.
     """
     x = jnp.linspace(-30.0, 30.0, 6001)
     lvk = Window(kind="tukey", beta=0.001).power(x)

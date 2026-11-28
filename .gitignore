@@ -17,6 +17,8 @@ results/
 setup/
 notebooks/
 jobs/
+prototypes/
+paper_figures/
 # run files, kept with the run, not in the package
 pipelines/*
 !pipelines/fetch_sfts.sh
