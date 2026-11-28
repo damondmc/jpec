@@ -82,14 +82,14 @@ def search_job(
     for sky_idxs in layout.sky_batches(search_loop_config.sky_batch_size):
         for top in band_search.search_sky_batch(sky_idxs):
             run_logger.progress(n_sky_points_done)
-            toplists[top.toplist_idx].add_top(top, bank)
+            toplists[top.toplist_idx].add_top(top)
         n_sky_points_done += sky_idxs.size
 
     toplist_dicts = []
     for toplist, toplist_f0_low, toplist_f0_high in zip(
         toplists, toplist_f0_edges, toplist_f0_edges[1:]
     ):
-        candidates = [candidate.to_dict() for candidate in toplist.descending()]
+        candidates = [candidate.to_dict() for candidate in toplist.descending(bank)]
         toplist_dicts.append(
             {
                 "f0_low": float(toplist_f0_low),
@@ -98,7 +98,7 @@ def search_job(
             }
         )
     elapsed = time.perf_counter() - started
-    n_kept = sum(len(toplist.kept) for toplist in toplists)
+    n_kept = sum(toplist.n_kept for toplist in toplists)
     run_logger.info(
         f"Candidates kept: {n_kept} / {n_toplists * setup.n_toplist} in {n_toplists} "
         "toplists."
