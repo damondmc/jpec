@@ -54,4 +54,8 @@ jpec time-search --setup setup/runs/search_setup.json --platform gpu
 jpec search-setup search.yaml --sft-metadata setup/metadata/sft_metadata.json --timing results/time_search_gpu_<host>.json
 ```
 
+`jpec --compile-cache DIR <command> ...` keeps JAX's compiled kernels in `DIR`, so
+commands run later with the same `DIR` load them instead of compiling; jobs of one search
+share it when run from one directory. Off by default.
+
 `python -m jpec.pipelines.cli` runs the same command as `jpec`.

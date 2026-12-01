@@ -18,8 +18,5 @@ COPY src ./src
 RUN uv sync --frozen --no-editable --extra gpu
 
 ENV PATH=/opt/jpec/bin:$PATH
-# JAX's persistent compilation cache, relative to the directory a command runs in; jobs
-# run from the same directory reuse each other's compiled transform and match
-ENV JAX_COMPILATION_CACHE_DIR=jax_cache
 WORKDIR /work
 CMD ["jpec", "--help"]
