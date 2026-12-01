@@ -149,20 +149,34 @@ class Toplist:
         if self.statistic.size > self.n_toplist:
             self._trim()
         order = np.argsort(-self.statistic, kind="stable")
+        kept = bank.parameter_arrays(
+            sky_idxs=self.sky_idxs[order],
+            f0_idxs=self.f0_idxs[order],
+            period_idxs=self.period_idxs[order],
+            modulation_depth_idxs=self.modulation_depth_idxs[order],
+            phase_idxs=self.phase_idxs[order],
+            n_phi=self.n_phi,
+        )
+        rows = zip(
+            self.statistic[order].tolist(),
+            self.doppler_references[order].tolist(),
+            kept["f0"].tolist(),
+            kept["ap"].tolist(),
+            kept["period"].tolist(),
+            kept["phi_b"].tolist(),
+            kept["alpha"].tolist(),
+            kept["delta"].tolist(),
+            strict=True,
+        )
         candidates = []
-        for idx in order.tolist():
-            parameters = bank.parameters(
-                sky_idx=int(self.sky_idxs[idx]),
-                f0_idx=int(self.f0_idxs[idx]),
-                period_idx=int(self.period_idxs[idx]),
-                modulation_depth_idx=int(self.modulation_depth_idxs[idx]),
-                phase_idx=int(self.phase_idxs[idx]),
-                n_phi=self.n_phi,
+        for statistic, reference, f0, ap, period, phi_b, alpha, delta in rows:
+            parameters = Parameters(
+                f0=f0, ap=ap, period=period, phi_b=phi_b, alpha=alpha, delta=delta
             )
             candidate = Candidate(
-                statistic=float(self.statistic[idx]),
+                statistic=statistic,
                 parameters=parameters,
-                doppler_reference=float(self.doppler_references[idx]),
+                doppler_reference=reference,
             )
             candidates.append(candidate)
         return candidates

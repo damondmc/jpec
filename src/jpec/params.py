@@ -1,6 +1,6 @@
 """One template's parameters, the box over them, and the conversions between them."""
 
-from typing import NamedTuple
+from typing import NamedTuple, Union
 
 import jax.numpy as jnp
 import numpy as np
@@ -68,7 +68,7 @@ def omega_from_period(period: Float[Array, "..."]) -> Float[Array, "..."]:
 def ap_from_modulation_depth(
     modulation_depth: Float[np.ndarray, "..."],
     *,
-    f0: float,
+    f0: Union[float, Float[np.ndarray, "..."]],
     omega: Float[np.ndarray, "..."],
 ) -> Float[np.ndarray, "..."]:
     """The projected semi-major axis a modulation depth implies [light-seconds].

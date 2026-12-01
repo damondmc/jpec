@@ -367,36 +367,77 @@ class TemplateBank(NamedTuple):
         Returns:
             The template's parameters.
         """
-        # the lattice indices and shifts of this one template, not of every
-        # (period, depth) of the sky point
-        sky_lattice_idxs = self.sky_lattice_idxs[sky_idx]
-        omega2_class, omega2_whole_steps = self._split_omega2_shift(sky_lattice_idxs)
-        period_lattice_idx = self.omega2_lattice_idxs[period_idx] - omega2_whole_steps
-        depth_class, depth_whole_steps = self._split_depth_shift(
-            sky_lattice_idxs=sky_lattice_idxs, period_lattice_idxs=period_lattice_idx
+        arrays = self.parameter_arrays(
+            sky_idxs=np.array([sky_idx]),
+            f0_idxs=np.array([f0_idx]),
+            period_idxs=np.array([period_idx]),
+            modulation_depth_idxs=np.array([modulation_depth_idx]),
+            phase_idxs=np.array([phase_idx]),
+            n_phi=n_phi,
         )
-        depth_lattice_idx = (
-            self.modulation_depth_lattice_idxs[modulation_depth_idx] - depth_whole_steps
+        values = {name: float(array[0]) for name, array in arrays.items()}
+        parameters = Parameters(**values)
+        return parameters
+
+    def parameter_arrays(
+        self,
+        *,
+        sky_idxs: Int[np.ndarray, " n_template"],
+        f0_idxs: Int[np.ndarray, " n_template"],
+        period_idxs: Int[np.ndarray, " n_template"],
+        modulation_depth_idxs: Int[np.ndarray, " n_template"],
+        phase_idxs: Int[np.ndarray, " n_template"],
+        n_phi: int,
+    ) -> dict[str, Float[np.ndarray, " n_template"]]:
+        """The parameters of the templates the bank's indices point at, by name.
+
+        Args:
+            sky_idxs: Index of each template's sky point.
+            f0_idxs: Index of each one's base f0 point.
+            period_idxs: Index of each one's base omega^2 point.
+            modulation_depth_idxs: Index of each one's base modulation depth.
+            phase_idxs: Index of each one's orbital phase, of `n_phi`.
+            n_phi: Number of orbital phases the statistic was read at.
+
+        Returns:
+            One array per field of `Parameters`, keyed by its name, each template's
+                f0 its lattice point's.
+        """
+        # the lattice indices and shifts of these templates only, not of every
+        # (period, depth) of their sky points
+        sky_lattice_idxs = self.sky_lattice_idxs[sky_idxs]
+        omega2_class, omega2_whole_steps = self._split_omega2_shift(sky_lattice_idxs)
+        period_lattice_idxs = self.omega2_lattice_idxs[period_idxs] - omega2_whole_steps
+        depth_class, depth_whole_steps = self._split_depth_shift(
+            sky_lattice_idxs=sky_lattice_idxs, period_lattice_idxs=period_lattice_idxs
+        )
+        depth_lattice_idxs = (
+            self.modulation_depth_lattice_idxs[modulation_depth_idxs] - depth_whole_steps
         )
         f0_shift = self._f0_shift(
             sky_lattice_idxs=sky_lattice_idxs,
-            period_lattice_idxs=period_lattice_idx,
-            depth_lattice_idxs=depth_lattice_idx,
+            period_lattice_idxs=period_lattice_idxs,
+            depth_lattice_idxs=depth_lattice_idxs,
         )
-        f0 = float(self.f0[f0_idx] + f0_shift)
-        modulation_depth = np.asarray(
-            self.modulation_depth_at(depth_class)[modulation_depth_idx]
+        f0 = self.f0[f0_idxs] + f0_shift
+        modulation_depth = (
+            self.modulation_depth[modulation_depth_idxs]
+            + self.depth_shift_fractions[depth_class] * self.modulation_depth_step
         )
-        omega = float(self.omega_at(int(omega2_class))[period_idx])
-        ap = ap_from_modulation_depth(modulation_depth, f0=f0, omega=np.asarray(omega))
-        return Parameters(
-            f0=f0,
-            ap=float(ap),
-            period=2.0 * np.pi / omega,
-            phi_b=2.0 * np.pi * phase_idx / n_phi,
-            alpha=float(self.alpha[sky_idx]),
-            delta=float(self.delta[sky_idx]),
+        omega2 = (
+            self.omega2[period_idxs]
+            + self.omega2_shift_fractions[omega2_class] * self.omega2_step[period_idxs]
         )
+        omega = np.sqrt(omega2)
+        arrays = {
+            "f0": f0,
+            "ap": ap_from_modulation_depth(modulation_depth, f0=f0, omega=omega),
+            "period": 2.0 * np.pi / omega,
+            "phi_b": 2.0 * np.pi * phase_idxs / n_phi,
+            "alpha": self.alpha[sky_idxs],
+            "delta": self.delta[sky_idxs],
+        }
+        return arrays
 
     @classmethod
     def over_f0_interval(
