@@ -132,6 +132,19 @@ class Detector:
     ) -> tuple[Float[np.ndarray, " n_time"], Float[np.ndarray, " n_time"]]:
         """How much of each polarization the site sees, at each time.
 
+        Follows Anderson, Brady, Creighton and Flanagan, Phys. Rev. D 63, 042003
+        (2001), arXiv:gr-qc/0008066, Appendix B, which lal.ComputeDetAMResponse()
+        computes. The wave-frame axes in Earth-fixed coordinates at zero polarization
+        angle, with `h = gmst - alpha` the hour angle, are
+
+            X = (-sin h, -cos h, 0),  Y = (-cos h sin delta, sin h sin delta, cos delta)
+
+            F_+(0) = X.D.X - Y.D.Y,  F_x(0) = 2 X.D.Y, `D` the detector's response
+            tensor, and
+
+            F_+(psi) = F_+(0) cos 2 psi + F_x(0) sin 2 psi
+            F_x(psi) = -F_+(0) sin 2 psi + F_x(0) cos 2 psi
+
         Args:
             gps_times: Absolute GPS times [s].
             alpha: Right ascension [rad].
@@ -140,36 +153,6 @@ class Detector:
 
         Returns:
             `F_+` and `F_x`, each in `[-1, 1]`.
-        """
-        f_plus, f_cross = np.empty(gps_times.size), np.empty(gps_times.size)
-        for time_idx, time in enumerate(gps_times):
-            gmst = lal.GreenwichMeanSiderealTime(lal.LIGOTimeGPS(float(time)))
-            f_plus[time_idx], f_cross[time_idx] = lal.ComputeDetAMResponse(
-                self.site.response, alpha, delta, psi, gmst
-            )
-        return f_plus, f_cross
-
-    def antenna_power(
-        self, gps_times: Float[np.ndarray, " n_time"], *, alpha: float, delta: float
-    ) -> Float[np.ndarray, " n_time"]:
-        """`F_+^2 + F_x^2` at each time, which does not depend on polarization angle.
-
-        Follows Anderson, Brady, Creighton and Flanagan, Phys. Rev. D 63, 042003
-        (2001), arXiv:gr-qc/0008066, Appendix B, which lal.ComputeDetAMResponse()
-        computes. Here we set the polarization angle to zero. The wave-frame axes in
-        Earth-fixed coordinates, with `h = gmst - alpha` the hour angle, are
-
-            X = (-sin h, -cos h, 0),  Y = (-cos h sin delta, sin h sin delta, cos delta)
-
-            F_+ = X.D.X - Y.D.Y,  F_x = 2 X.D.Y, `D` is the detector's response tensor.
-
-        Args:
-            gps_times: Absolute GPS times [s].
-            alpha: Right ascension [rad].
-            delta: Declination [rad].
-
-        Returns:
-            `F_+^2 + F_x^2` per time, in `[0, 1]`.
         """
         sidereal_times = _sidereal_times(
             np.ascontiguousarray(gps_times, dtype=np.float64).tobytes()
@@ -187,9 +170,31 @@ class Detector:
         )
         response = np.asarray(self.site.response, dtype=np.float64)
         response_x, response_y = x @ response, y @ response
-        f_plus = np.sum(response_x * x, axis=1) - np.sum(response_y * y, axis=1)
-        f_cross = 2.0 * np.sum(response_x * y, axis=1)
-        return f_plus**2 + f_cross**2
+        f_plus_0 = np.sum(response_x * x, axis=1) - np.sum(response_y * y, axis=1)
+        f_cross_0 = 2.0 * np.sum(response_x * y, axis=1)
+        cos_2psi, sin_2psi = np.cos(2.0 * psi), np.sin(2.0 * psi)
+        f_plus = f_plus_0 * cos_2psi + f_cross_0 * sin_2psi
+        f_cross = -f_plus_0 * sin_2psi + f_cross_0 * cos_2psi
+        return f_plus, f_cross
+
+    def antenna_power(
+        self, gps_times: Float[np.ndarray, " n_time"], *, alpha: float, delta: float
+    ) -> Float[np.ndarray, " n_time"]:
+        """`F_+^2 + F_x^2` at each time, which does not depend on polarization angle.
+
+        Args:
+            gps_times: Absolute GPS times [s].
+            alpha: Right ascension [rad].
+            delta: Declination [rad].
+
+        Returns:
+            `F_+^2 + F_x^2` per time, in `[0, 1]`.
+        """
+        f_plus, f_cross = self.antenna_pattern(
+            gps_times, alpha=alpha, delta=delta, psi=0.0
+        )
+        antenna_power = f_plus**2 + f_cross**2
+        return antenna_power
 
 
 def reference_epoch(timestamps: Mapping[str, ArrayLike], *, tsft: float) -> float:
