@@ -8,8 +8,10 @@ Usage:
 
 import argparse
 import time
+from dataclasses import replace
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from jpec.bank.template_bank import TemplateBank
@@ -98,6 +100,10 @@ def measure_sensitivity_depth(
         n_top=1,
         toplist_f0_edges=np.array([-np.inf, np.inf]),
     )
+    # the noise SFTs on the device once, each injection added to them there
+    noise_sfts = []
+    for sft in search_data.sfts:
+        noise_sfts.append(replace(sft, sft_data=jnp.asarray(sft.sft_data)))
     # noise + h0 x signal over the loaded band, its floor taken before the injection,
     # then the bank's templates around the source, the top in-range one kept
     top_statistic = np.full(len(injections), -np.inf)
@@ -105,12 +111,12 @@ def measure_sensitivity_depth(
         zip(injections, h0, strict=True)
     ):
         injected_sfts = []
-        for sft in search_data.sfts:
+        for noise_sft in noise_sfts:
             unit_injection_sft = simulated_signal_sft_data(
-                sft, injection, t_ref=search_data.t_ref
+                noise_sft, injection, t_ref=search_data.t_ref
             )
             injected_sft = sft_with_simulated_signal(
-                sft, np.asarray(unit_injection_sft), h0=float(injection_h0)
+                noise_sft, unit_injection_sft, h0=float(injection_h0)
             )
             injected_sfts.append(injected_sft)
         band_search.search_data = SearchData(

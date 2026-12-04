@@ -1,7 +1,7 @@
 """Simulated signals: a source's SFT amplitudes, and SFTs with the source injected."""
 
 from dataclasses import replace
-from typing import NamedTuple
+from typing import NamedTuple, Union
 
 import jax.numpy as jnp
 import numpy as np
@@ -101,7 +101,7 @@ def simulated_signal_sft_data(
 
 def sft_with_simulated_signal(
     sft: SFTData,
-    unit_injection_sft: Complex[np.ndarray, "n_sft n_freq"],
+    unit_injection_sft: Complex[Union[np.ndarray, Array], "n_sft n_freq"],
     *,
     h0: float,
 ) -> SFTData:

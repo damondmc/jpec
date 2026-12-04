@@ -2,12 +2,12 @@
 
 import glob
 from dataclasses import dataclass, replace
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import lal as _lal
 import lalpulsar as _lalpulsar
 import numpy as np
-from jaxtyping import Complex, Float
+from jaxtyping import Array, Complex, Float
 
 from jpec.detector.site import Detector
 from jpec.waveform.window import Window
@@ -34,7 +34,7 @@ class SFTData:
     """
 
     detector: Detector
-    sft_data: Complex[np.ndarray, "n_sft n_freq"]
+    sft_data: Complex[Union[np.ndarray, Array], "n_sft n_freq"]
     timestamps: Float[np.ndarray, " n_sft"]
     freq_low: float
     tsft: float
@@ -42,12 +42,12 @@ class SFTData:
     strain_unit: float = 1.0
 
     @property
-    def sft_power(self) -> Float[np.ndarray, "n_sft n_freq"]:
+    def sft_power(self) -> Float[Union[np.ndarray, Array], "n_sft n_freq"]:
         """`2*|sft_data|**2`, the observed plane.
 
         Take this only after any Doppler correction: squaring is irreversible.
         """
-        return 2.0 * np.abs(self.sft_data) ** 2
+        return 2.0 * abs(self.sft_data) ** 2
 
     @property
     def delta_f(self) -> float:
