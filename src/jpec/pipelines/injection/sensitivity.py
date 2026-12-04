@@ -16,7 +16,7 @@ from jpec.bank.template_bank import TemplateBank
 from jpec.bank.tiling import LatticeTiling
 from jpec.config import InjectionSetup, read_json
 from jpec.constant import DAY
-from jpec.engine.data import SearchData, freq_band_edges
+from jpec.engine.data import SearchData
 from jpec.engine.loop import BandSearch
 from jpec.injection.population import draw_injections
 from jpec.injection.signal import (
@@ -82,57 +82,57 @@ def measure_sensitivity_depth(
         setup, search_data, setup_path=args.setup, seed=args.seed
     )
 
-    # noise + h0 x signal around each injection, its floor taken before the injection,
-    # then the search loop over the bank around it, the top in-range template kept
+    # the search job's bank over the prior and its search, built once
     tiling = LatticeTiling.from_dict(setup.tiling)
-    top_statistic = np.zeros(len(injections))
+    bank = TemplateBank.over_f0_interval(
+        tiling,
+        f0_low=prior.f0[0],
+        f0_high=prior.f0[1],
+        velocity=search_data.velocity,
+        window=setup.data.window,
+    )
+    band_search = BandSearch(
+        bank,
+        search_data,
+        search_loop_config,
+        n_top=1,
+        toplist_f0_edges=np.array([-np.inf, np.inf]),
+    )
+    # noise + h0 x signal over the loaded band, its floor taken before the injection,
+    # then the bank's templates around the source, the top in-range one kept
+    top_statistic = np.full(len(injections), -np.inf)
     for injection_idx, (injection, injection_h0) in enumerate(
         zip(injections, h0, strict=True)
     ):
-        bank = TemplateBank.around_point(
+        injected_sfts = []
+        for sft in search_data.sfts:
+            unit_injection_sft = simulated_signal_sft_data(
+                sft, injection, t_ref=search_data.t_ref
+            )
+            injected_sft = sft_with_simulated_signal(
+                sft, np.asarray(unit_injection_sft), h0=float(injection_h0)
+            )
+            injected_sfts.append(injected_sft)
+        band_search.search_data = SearchData(
+            injected_sfts, floor=search_data.floor, t_ref=search_data.t_ref
+        )
+        template_mask = bank.templates_around(
             tiling,
             injection.parameters,
             velocity=search_data.velocity,
-            window=setup.data.window,
             n_sky_neighbours=trials_config.n_sky_neighbours,
             n_steps=trials_config.n_steps,
         )
-        freq_low, freq_high = freq_band_edges(
-            bank.f0[0],
-            bank.f0_high,
-            max_modulation_depth=bank.max_modulation_depth,
-            tsft=bank.tsft,
+        sky_batches = band_search.layout.sky_batches(
+            search_loop_config.sky_batch_size, template_mask.sky_mask
         )
-        band_data = search_data.subband(freq_low, freq_high)
-        injected_data = SearchData(
-            [
-                sft_with_simulated_signal(
-                    sft,
-                    np.asarray(
-                        simulated_signal_sft_data(sft, injection, t_ref=band_data.t_ref)
-                    ),
-                    h0=float(injection_h0),
+        for sky_idxs in sky_batches:
+            for top in band_search.search_sky_batch(
+                sky_idxs, template_mask=template_mask
+            ):
+                top_statistic[injection_idx] = max(
+                    top_statistic[injection_idx], float(top.max_statistic[0])
                 )
-                for sft in band_data.sfts
-            ],
-            floor=band_data.floor,
-            t_ref=band_data.t_ref,
-        )
-        band_search = BandSearch(
-            bank,
-            injected_data,
-            search_loop_config,
-            n_top=1,
-            # one toplist over every f0 point
-            toplist_f0_edges=np.array([-np.inf, np.inf]),
-        )
-        top_statistic[injection_idx] = max(
-            float(top.max_statistic[0])
-            for sky_idxs in band_search.layout.sky_batches(
-                search_loop_config.sky_batch_size
-            )
-            for top in band_search.search_sky_batch(sky_idxs)
-        )
         n_searched = injection_idx + 1
         if n_searched % N_INJECTIONS_PER_PROGRESS_LINE == 0:
             run_logger.info(

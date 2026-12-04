@@ -48,14 +48,15 @@ N_PHI = 16
 
 
 def test_top_k_templates_is_the_sorted_ap_in_range_grid():
-    """The device-side cut keeps in-range templates a host sort would, top first."""
-    keys = jax.random.split(jax.random.key(0), 3)
+    """The device-side cut keeps in-range, searched templates a host sort would."""
+    keys = jax.random.split(jax.random.key(0), 4)
     grid_shape = (N_F0_POINTS, N_PERIODS, N_MATCHED_MODULATION_DEPTHS)
     max_statistic = jax.random.normal(keys[0], grid_shape)
     phase_idxs = jax.random.randint(keys[1], grid_shape, 0, N_PHI)
     ap_in_range = jax.random.bernoulli(
         keys[2], 0.5, (N_PERIODS, N_MATCHED_MODULATION_DEPTHS)
     )
+    f0_mask = jax.random.bernoulli(keys[3], 0.5, (N_F0_POINTS,))
     n_top = 10
     # one toplist over every f0 point
     all_f0_idxs = jnp.arange(N_F0_POINTS)[None]
@@ -63,11 +64,13 @@ def test_top_k_templates_is_the_sorted_ap_in_range_grid():
         max_statistic=max_statistic,
         phase_idxs=phase_idxs,
         ap_in_range=ap_in_range,
+        f0_mask=f0_mask,
         toplist_f0_idxs=all_f0_idxs,
         n_top=n_top,
     )
+    keep = np.asarray(ap_in_range)[None] & np.asarray(f0_mask)[:, None, None]
     ap_in_range_max_statistic = np.where(
-        np.asarray(ap_in_range)[None], np.asarray(max_statistic), -np.inf
+        keep, np.asarray(max_statistic), -np.inf
     ).ravel()
     expected_flat_idxs = np.argsort(-ap_in_range_max_statistic, kind="stable")[:n_top]
     np.testing.assert_array_equal(flat_idxs[0], expected_flat_idxs)
@@ -170,7 +173,11 @@ def three_sky_search(small_search):
 
 
 def top_template_list(band_search: BandSearch, sky_idxs=(0,)):
-    return list(band_search.search_sky_batch(np.asarray(sky_idxs)))
+    template_mask = band_search.layout.bank.all_templates()
+    tops = band_search.search_sky_batch(
+        np.asarray(sky_idxs), template_mask=template_mask
+    )
+    return list(tops)
 
 
 def batch_data_harmonics(search_data, band_search, sky_idx, template_batch):

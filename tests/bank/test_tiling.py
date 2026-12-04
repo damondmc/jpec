@@ -233,73 +233,35 @@ def test_every_template_is_a_lattice_point(
             np.testing.assert_allclose(idxs, np.rint(idxs), atol=1e-6)
 
 
-def test_around_point_is_a_subset_of_the_full_bank(
+def test_templates_around_keeps_the_grid_points_around_the_source(
     tiling: LatticeTiling, observation: Observation
 ):
-    """The bank around a source holds the full bank's templates at the same indices."""
+    """The mask around a source keeps runs of grid points that bracket it."""
     f0_low, f0_high = tiling.prior.f0
-    full_bank = TemplateBank.over_f0_interval(
+    bank = TemplateBank.over_f0_interval(
         tiling,
         f0_low=f0_low,
         f0_high=f0_high,
         velocity=observation.velocity,
         window=Window(),
     )
-    around_bank = TemplateBank.around_point(
+    template_mask = bank.templates_around(
         tiling,
         SOURCE,
         velocity=observation.velocity,
-        window=Window(),
         n_sky_neighbours=N_SKY_NEIGHBOURS,
         n_steps=N_STEPS,
     )
-    assert around_bank.alpha.size == N_SKY_NEIGHBOURS
-    assert around_bank.f0.size == 2 * N_STEPS + 1
-    # each subset point's index in the full bank, by its lattice index
-    full_f0_idxs = np.searchsorted(
-        full_bank.f0_lattice_idxs, around_bank.f0_lattice_idxs
-    )
-    np.testing.assert_array_equal(
-        full_bank.f0_lattice_idxs[full_f0_idxs], around_bank.f0_lattice_idxs
-    )
-    full_modulation_depth_idxs = np.searchsorted(
-        full_bank.modulation_depth_lattice_idxs,
-        around_bank.modulation_depth_lattice_idxs,
-    )
-    full_period_idxs = [
-        int(
-            np.flatnonzero(
-                (full_bank.omega2_lattice_idxs == omega2_idx)
-                & (full_bank.ap_block_idxs == ap_block_idx)
-            )[0]
-        )
-        for omega2_idx, ap_block_idx in zip(
-            around_bank.omega2_lattice_idxs, around_bank.ap_block_idxs, strict=True
-        )
-    ]
-    full_sky_idxs = [
-        int(np.flatnonzero((full_bank.alpha == alpha) & (full_bank.delta == delta))[0])
-        for alpha, delta in zip(around_bank.alpha, around_bank.delta, strict=True)
-    ]
-    for sky_idx, full_sky_idx in enumerate(full_sky_idxs):
-        assert around_bank.omega2_class[sky_idx] == full_bank.omega2_class[full_sky_idx]
-        for period_idx, full_period_idx in enumerate(full_period_idxs):
-            for modulation_depth_idx, full_modulation_depth_idx in enumerate(
-                full_modulation_depth_idxs
-            ):
-                for f0_idx, full_f0_idx in enumerate(full_f0_idxs):
-                    assert around_bank.parameters(
-                        sky_idx=sky_idx,
-                        f0_idx=f0_idx,
-                        period_idx=period_idx,
-                        modulation_depth_idx=modulation_depth_idx,
-                        phase_idx=0,
-                        n_phi=8,
-                    ) == full_bank.parameters(
-                        sky_idx=full_sky_idx,
-                        f0_idx=int(full_f0_idx),
-                        period_idx=full_period_idx,
-                        modulation_depth_idx=int(full_modulation_depth_idx),
-                        phase_idx=0,
-                        n_phi=8,
-                    )
+    assert template_mask.sky_mask.sum() == N_SKY_NEIGHBOURS
+    f0_kept = bank.f0[template_mask.f0_mask]
+    assert f0_kept.size == 2 * N_STEPS + 1
+    assert f0_kept[0] <= SOURCE.f0 <= f0_kept[-1]
+    depth_kept = bank.modulation_depth[template_mask.modulation_depth_mask]
+    assert depth_kept.size == 2 * N_STEPS + 1
+    assert depth_kept[0] <= SOURCE.modulation_depth <= depth_kept[-1]
+    # the kept periods lie on one ap block, around the source's omega^2
+    period_idxs = np.flatnonzero(template_mask.period_mask)
+    assert np.unique(bank.ap_block_idxs[period_idxs]).size == 1
+    omega2_kept = np.sort(bank.omega2[period_idxs])
+    assert omega2_kept.size == 2 * N_STEPS + 1
+    assert omega2_kept[0] <= SOURCE.omega**2 <= omega2_kept[-1]

@@ -64,8 +64,10 @@ class ObservedSignal:
             window=case.window,
         )
         face_on = Injection(self.parameters, Orientation(cos_iota=1.0, psi=0.0))
-        unit_sft_data = simulated_signal_sft_data(empty, face_on, t_ref=self.t_ref)
-        self.sft = sft_with_simulated_signal(empty, np.asarray(unit_sft_data), h0=1.0)
+        unit_injection_sft = simulated_signal_sft_data(empty, face_on, t_ref=self.t_ref)
+        self.sft = sft_with_simulated_signal(
+            empty, np.asarray(unit_injection_sft), h0=1.0
+        )
         self.times = jnp.asarray(self.sft.timestamps_midpoints - self.t_ref)
         self.floor = jnp.ones(self.sft.sft_data.shape)  # ones for a noise-free signal
         self.peak = self.statistic(self.parameters)

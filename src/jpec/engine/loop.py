@@ -6,9 +6,9 @@ from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
-from jaxtyping import Array, Bool, Complex, Float, Int
+from jaxtyping import Array, Bool, Complex, Float, Int, Shaped
 
-from jpec.bank.template_bank import TemplateBank
+from jpec.bank.template_bank import TemplateBank, TemplateMask
 from jpec.config import SearchLoopConfig
 from jpec.detector.doppler import solar_roemer_delay
 from jpec.engine.candidates import TopTemplates
@@ -29,12 +29,12 @@ from jpec.stat.matched_filter import orbital_phase_mod_2pi
 
 
 def padded_windows(
-    values: Int[np.ndarray, "n_row n_col"],
+    values: Shaped[np.ndarray, "n_row n_col"],
     *,
     start_idxs: Int[np.ndarray, " n_window"],
     window_size: int,
     fill_value: int,
-) -> Int[np.ndarray, "n_window window_size n_col"]:
+) -> Shaped[np.ndarray, "n_window window_size n_col"]:
     """Windows of `window_size` rows, one per start, padded past the last row.
 
     Args:
@@ -58,11 +58,11 @@ def padded_windows(
 
 
 def window_columns(
-    values: Int[np.ndarray, "n_window n_row n_col"],
+    values: Shaped[np.ndarray, "n_window n_row n_col"],
     *,
     start_idxs: Int[np.ndarray, " n_window"],
     window_size: int,
-) -> Int[np.ndarray, "n_window n_row window_size"]:
+) -> Shaped[np.ndarray, "n_window n_row window_size"]:
     """Each window's own `window_size` columns, from its own start.
 
     Args:
@@ -322,6 +322,8 @@ class BandSearch:
         ],
         sky_shifts: SkyShifts,
         batch_idx: int,
+        period_depth_mask: Bool[Array, "n_batch_period n_batch_depth"],
+        f0_mask: Bool[Array, " n_f0"],
     ) -> tuple[
         Float[Array, "n_toplist n_kept"],
         Int[Array, "n_toplist n_kept"],
@@ -334,6 +336,8 @@ class BandSearch:
                 Doppler reference.
             sky_shifts: How the sky point moves the base grids.
             batch_idx: Index of the template batch.
+            period_depth_mask: Whether each batch's (period, depth) is searched.
+            f0_mask: Whether each f0 point is searched.
 
         Returns:
             Per toplist, the top statistics, their flat index into the batch's
@@ -361,7 +365,8 @@ class BandSearch:
         return top_k_templates(
             max_statistic=max_statistic,
             phase_idxs=phase_idxs,
-            ap_in_range=sky_shifts.ap_in_range[batch_idx],
+            ap_in_range=sky_shifts.ap_in_range[batch_idx] & period_depth_mask,
+            f0_mask=f0_mask,
             toplist_f0_idxs=self.toplist_f0_idxs,
             n_top=self.n_top,
         )
@@ -391,6 +396,12 @@ class BandSearch:
         template_batch = layout.template_batches[batch_idx]
         n_f0 = layout.bank.f0.size
         max_statistic, flat_idxs, phase_idxs = (np.asarray(array) for array in top_k)
+        # top_k ranks NaN above every number, so any NaN among the searched
+        # templates is in the kept top
+        if np.isnan(max_statistic).any():
+            raise ValueError(
+                f"NaN statistic at sky point {sky_idx}, template batch {batch_idx}"
+            )
         f0_idxs, period_offsets, modulation_depth_offsets = np.unravel_index(
             flat_idxs,
             (n_f0, layout.period_batch_size, layout.n_batch_depths),
@@ -415,17 +426,38 @@ class BandSearch:
             )
 
     def search_sky_batch(
-        self, sky_idxs: Int[np.ndarray, " n_sky"]
+        self,
+        sky_idxs: Int[np.ndarray, " n_sky"],
+        *,
+        template_mask: TemplateMask,
     ) -> Iterator[TopTemplates]:
         """Search a batch of sky points and yield each match's top templates.
 
         Args:
             sky_idxs: Indices of the sky points in the bank, all of one omega^2 class.
+            template_mask: Which of the bank's templates are searched.
 
         Yields:
-            One TopTemplates per (template batch, sky point, toplist).
+            One TopTemplates per (searched template batch, sky point, toplist).
         """
         bank = self.layout.bank
+        period_depth_mask = (
+            template_mask.period_mask[:, None]
+            & template_mask.modulation_depth_mask[None, :]
+        )
+        # each batch's window of the mask, cut as sky_shifts() cuts the f0 shifts
+        period_depth_masks = padded_windows(
+            period_depth_mask,
+            start_idxs=self.layout.batch_period_start_idxs,
+            window_size=self.layout.period_batch_size,
+            fill_value=False,
+        )  # (n_batch, period_batch_size, n_depth)
+        batch_period_depth_masks = window_columns(
+            period_depth_masks,
+            start_idxs=self.layout.batch_depth_start_idxs,
+            window_size=self.layout.n_batch_depths,
+        )  # (n_batch, period_batch_size, n_batch_depths)
+        f0_mask = jnp.asarray(template_mask.f0_mask)
         omega2_class = int(bank.omega2_class[sky_idxs[0]])
         solar_roemer_delays = solar_roemer_delay(
             self.search_data.position,
@@ -438,6 +470,9 @@ class BandSearch:
         sky_shifts = [self.sky_shifts(int(sky_idx)) for sky_idx in sky_idxs]
         previous_unpack = None
         for batch_idx, template_batch in enumerate(self.layout.template_batches):
+            if not batch_period_depth_masks[batch_idx].any():
+                continue
+            batch_period_depth_mask = jnp.asarray(batch_period_depth_masks[batch_idx])
             data_harmonics = self.transform(
                 weighted_excess_power=weighted_excess_power,
                 solar_roemer_delays=solar_roemer_delays,
@@ -449,6 +484,8 @@ class BandSearch:
                     data_harmonics=data_harmonics[batch_sky_idx],
                     sky_shifts=sky_shifts[batch_sky_idx],
                     batch_idx=batch_idx,
+                    period_depth_mask=batch_period_depth_mask,
+                    f0_mask=f0_mask,
                 )
                 for array in top_k:
                     array.copy_to_host_async()

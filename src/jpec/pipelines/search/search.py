@@ -77,10 +77,13 @@ def search_job(
     run_logger.start_progress(
         bank, seconds=60.0 * args.progress_minutes, started=started
     )
+    template_mask = bank.all_templates()
     n_sky_points = int(bank.alpha.size)
     n_sky_points_done = 0
-    for sky_idxs in layout.sky_batches(search_loop_config.sky_batch_size):
-        for top in band_search.search_sky_batch(sky_idxs):
+    for sky_idxs in layout.sky_batches(
+        search_loop_config.sky_batch_size, template_mask.sky_mask
+    ):
+        for top in band_search.search_sky_batch(sky_idxs, template_mask=template_mask):
             run_logger.progress(n_sky_points_done)
             toplists[top.toplist_idx].add_top(top)
         n_sky_points_done += sky_idxs.size

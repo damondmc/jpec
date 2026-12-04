@@ -101,7 +101,7 @@ def simulated_signal_sft_data(
 
 def sft_with_simulated_signal(
     sft: SFTData,
-    unit_sft_data: Complex[np.ndarray, "n_sft n_freq"],
+    unit_injection_sft: Complex[np.ndarray, "n_sft n_freq"],
     *,
     h0: float,
 ) -> SFTData:
@@ -109,13 +109,13 @@ def sft_with_simulated_signal(
 
     Args:
         sft: The SFTs, at their own `strain_unit`.
-        unit_sft_data: simulated_signal_sft_data() on the same bins and times, in
-            strain x s.
+        unit_injection_sft: simulated_signal_sft_data() on the same bins and times,
+            in strain x s.
         h0: Strain amplitude.
 
     Returns:
         The SFTs holding the signal, at the same `strain_unit`.
     """
-    added = h0 * unit_sft_data / sft.strain_unit
+    added = h0 * unit_injection_sft / sft.strain_unit
     sft_data = (sft.sft_data + added).astype(sft.sft_data.dtype)
     return replace(sft, sft_data=sft_data)
