@@ -2,7 +2,7 @@ r"""Run the complex TwoSpect search over the jobs of a setup.
 
 Usage:
 
-  jpec search --setup setup/search_setup.json --jobs 0 1 --platform gpu \
+  jpec search --setup setup/runs/<campaign>/search_setup.json --jobs 0 1 --platform gpu \
       --output results --progress-minutes 10
 """
 
@@ -77,19 +77,22 @@ def search_job(
     run_logger.start_progress(
         bank, seconds=60.0 * args.progress_minutes, started=started
     )
+    template_mask = bank.all_templates()
     n_sky_points = int(bank.alpha.size)
     n_sky_points_done = 0
-    for sky_idxs in layout.sky_batches(search_loop_config.sky_batch_size):
-        for top in band_search.search_sky_batch(sky_idxs):
+    for sky_idxs in layout.sky_batches(
+        search_loop_config.sky_batch_size, template_mask.sky_mask
+    ):
+        for top in band_search.search_sky_batch(sky_idxs, template_mask=template_mask):
             run_logger.progress(n_sky_points_done)
-            toplists[top.toplist_idx].add_top(top, bank)
+            toplists[top.toplist_idx].add_top(top)
         n_sky_points_done += sky_idxs.size
 
     toplist_dicts = []
     for toplist, toplist_f0_low, toplist_f0_high in zip(
         toplists, toplist_f0_edges, toplist_f0_edges[1:]
     ):
-        candidates = [candidate.to_dict() for candidate in toplist.descending()]
+        candidates = [candidate.to_dict() for candidate in toplist.descending(bank)]
         toplist_dicts.append(
             {
                 "f0_low": float(toplist_f0_low),
@@ -98,7 +101,7 @@ def search_job(
             }
         )
     elapsed = time.perf_counter() - started
-    n_kept = sum(len(toplist.kept) for toplist in toplists)
+    n_kept = sum(toplist.n_kept for toplist in toplists)
     run_logger.info(
         f"Candidates kept: {n_kept} / {n_toplists * setup.n_toplist} in {n_toplists} "
         "toplists."

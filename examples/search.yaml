@@ -19,11 +19,11 @@ n_toplist: 10000                # loudest templates kept per toplist
 toplist_f0_width: 0.1           # Hz, f0 width of each toplist; a job keeps one per width
 
 search_loop:
-  sky_batch_size: 8             # sky points per transform, which share its orbital basis
+  sky_batch_size: 1             # sky points per transform call, each with its own basis
   period_batch_size: 16         # trial periods per transform; the orbital basis, a job's largest
                                 # memory term, grows with it
   f0_batch_size: 32             # f0 points matched at once, which caps the S(phi_b) held
-  n_f0_bin_fractions: 8         # f0 bin fractions across one bin; an f0 point takes the nearest
+  n_f0_bin_fractions: 4         # f0 bin fractions across one bin; an f0 point takes the nearest
   harmonic_fraction: 0.6        # share of each depth's harmonic_count matched; 0.6 loses 1e-3
                                 # of a matched signal's S
   phase_mismatch: 0.04          # largest mismatch the orbital phase grid leaves

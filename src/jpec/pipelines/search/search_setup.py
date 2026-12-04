@@ -2,8 +2,10 @@ r"""Cut the search a config asks for into jobs, and price each one.
 
 Usage:
 
-  jpec search-setup examples/search.yaml --sft-metadata setup/sft_metadata.json \
-      --timing results/time_search_gpu_<host>.json --output setup/search_setup.json
+  jpec search-setup examples/search.yaml \
+      --sft-metadata setup/metadata/o4a_sfdb/sfdb_204_metadata.json \
+      --timing results/time_search_gpu_<host>.json \
+      --output setup/runs/<campaign>/search_setup.json
 """
 
 import argparse
@@ -428,6 +430,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--output",
-        default="setup/search_setup.json",
+        default="setup/runs/search_setup.json",
         help="JSON file the setup is written to",
     )

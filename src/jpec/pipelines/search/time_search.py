@@ -2,8 +2,8 @@ r"""Time each search loop stage on one sky point, for the rates jobs are priced 
 
 Usage:
 
-  jpec time-search --setup setup/search_setup.json --platform gpu --batches 3 \
-      --repeats 3 --output results
+  jpec time-search --setup setup/runs/<campaign>/search_setup.json --platform gpu \
+      --batches 3 --repeats 3 --output results
 """
 
 import argparse
@@ -88,11 +88,17 @@ def run(args: argparse.Namespace) -> None:
     n_batch_depths = layout.n_batch_depths
     period_batch_size = layout.period_batch_size
     # the bank's first sky batch, of one omega^2 class, and its first sky point
-    sky_idxs = layout.sky_batches(search_loop_config.sky_batch_size)[0]
+    template_mask = bank.all_templates()
+    sky_idxs = layout.sky_batches(
+        search_loop_config.sky_batch_size, template_mask.sky_mask
+    )[0]
     sky_batch_size = int(sky_idxs.size)
     omega2_class = int(bank.omega2_class[sky_idxs[0]])
     sky_shifts = band_search.sky_shifts(int(sky_idxs[0]))
     n_period_batches = len(layout.template_batches)
+    # every template of a batch
+    period_depth_mask = jnp.ones((period_batch_size, n_batch_depths), dtype=bool)
+    f0_mask = jnp.asarray(template_mask.f0_mask)
 
     doppler_correct = partial(band_search.doppler_correct, sky_idx=int(sky_idxs[0]))
     doppler_seconds = mean_seconds(doppler_correct, repeats=args.repeats)
@@ -114,9 +120,12 @@ def run(args: argparse.Namespace) -> None:
     # its overlap multiply-adds over the windows widened by n_pad, and its orbital
     # phases evaluated
     match_fit_seconds, match_fit_work = [], []
-    for batch_idx, batch in enumerate(
-        layout.template_batches[: args.n_period_batches_timed]
-    ):
+    # the batches timed, spread evenly from the job's first to its last, the
+    # shallowest to the deepest
+    evenly_spaced = np.linspace(0, n_period_batches - 1, args.n_period_batches_timed)
+    timed_batch_idxs = np.unique(evenly_spaced.round().astype(int))
+    for batch_idx in timed_batch_idxs.tolist():
+        batch = layout.template_batches[batch_idx]
         transform = partial(
             band_search.transform,
             weighted_excess_power=weighted_excess_power,
@@ -133,6 +142,8 @@ def run(args: argparse.Namespace) -> None:
             data_harmonics=batch_data_harmonics,
             sky_shifts=sky_shifts,
             batch_idx=batch_idx,
+            period_depth_mask=period_depth_mask,
+            f0_mask=f0_mask,
         )
         match_seconds.append(mean_seconds(match, repeats=args.repeats))
         half_harmonics = max(batch.n_harmonics // 2, 1)
@@ -142,6 +153,8 @@ def run(args: argparse.Namespace) -> None:
             data_harmonics=half_data_harmonics,
             sky_shifts=sky_shifts,
             batch_idx=batch_idx,
+            period_depth_mask=period_depth_mask,
+            f0_mask=f0_mask,
         )
         half_match_seconds = mean_seconds(half_match, repeats=args.repeats)
         for n_harmonics, seconds in [
@@ -279,6 +292,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         dest="n_period_batches_timed",
         type=int,
         default=3,
-        help="period batches timed",
+        help="period batches timed, spread evenly from the job's first to its last",
     )
     parser.add_argument("--repeats", type=int, default=3, help="timed calls per stage")

@@ -63,6 +63,22 @@ def idxs_around(
     )
 
 
+class TemplateMask(NamedTuple):
+    """Which of a bank's templates are searched, True where searched, per grid.
+
+    Attributes:
+        f0_mask: Whether each base f0 point is searched.
+        period_mask: Whether each trial period is searched.
+        modulation_depth_mask: Whether each modulation depth is searched.
+        sky_mask: Whether each sky point is searched.
+    """
+
+    f0_mask: Bool[np.ndarray, " n_f0"]
+    period_mask: Bool[np.ndarray, " n_period"]
+    modulation_depth_mask: Bool[np.ndarray, " n_depth"]
+    sky_mask: Bool[np.ndarray, " n_sky"]
+
+
 class TemplateBank(NamedTuple):
     """One job's templates: an A5* lattice on `(f0, depth, omega^2, x_a, x_b)`.
 
@@ -367,36 +383,77 @@ class TemplateBank(NamedTuple):
         Returns:
             The template's parameters.
         """
-        # the lattice indices and shifts of this one template, not of every
-        # (period, depth) of the sky point
-        sky_lattice_idxs = self.sky_lattice_idxs[sky_idx]
-        omega2_class, omega2_whole_steps = self._split_omega2_shift(sky_lattice_idxs)
-        period_lattice_idx = self.omega2_lattice_idxs[period_idx] - omega2_whole_steps
-        depth_class, depth_whole_steps = self._split_depth_shift(
-            sky_lattice_idxs=sky_lattice_idxs, period_lattice_idxs=period_lattice_idx
+        arrays = self.parameter_arrays(
+            sky_idxs=np.array([sky_idx]),
+            f0_idxs=np.array([f0_idx]),
+            period_idxs=np.array([period_idx]),
+            modulation_depth_idxs=np.array([modulation_depth_idx]),
+            phase_idxs=np.array([phase_idx]),
+            n_phi=n_phi,
         )
-        depth_lattice_idx = (
-            self.modulation_depth_lattice_idxs[modulation_depth_idx] - depth_whole_steps
+        values = {name: float(array[0]) for name, array in arrays.items()}
+        parameters = Parameters(**values)
+        return parameters
+
+    def parameter_arrays(
+        self,
+        *,
+        sky_idxs: Int[np.ndarray, " n_template"],
+        f0_idxs: Int[np.ndarray, " n_template"],
+        period_idxs: Int[np.ndarray, " n_template"],
+        modulation_depth_idxs: Int[np.ndarray, " n_template"],
+        phase_idxs: Int[np.ndarray, " n_template"],
+        n_phi: int,
+    ) -> dict[str, Float[np.ndarray, " n_template"]]:
+        """The parameters of the templates the bank's indices point at, by name.
+
+        Args:
+            sky_idxs: Index of each template's sky point.
+            f0_idxs: Index of each one's base f0 point.
+            period_idxs: Index of each one's base omega^2 point.
+            modulation_depth_idxs: Index of each one's base modulation depth.
+            phase_idxs: Index of each one's orbital phase, of `n_phi`.
+            n_phi: Number of orbital phases the statistic was read at.
+
+        Returns:
+            One array per field of `Parameters`, keyed by its name, each template's
+                f0 its lattice point's.
+        """
+        # the lattice indices and shifts of these templates only, not of every
+        # (period, depth) of their sky points
+        sky_lattice_idxs = self.sky_lattice_idxs[sky_idxs]
+        omega2_class, omega2_whole_steps = self._split_omega2_shift(sky_lattice_idxs)
+        period_lattice_idxs = self.omega2_lattice_idxs[period_idxs] - omega2_whole_steps
+        depth_class, depth_whole_steps = self._split_depth_shift(
+            sky_lattice_idxs=sky_lattice_idxs, period_lattice_idxs=period_lattice_idxs
+        )
+        depth_lattice_idxs = (
+            self.modulation_depth_lattice_idxs[modulation_depth_idxs] - depth_whole_steps
         )
         f0_shift = self._f0_shift(
             sky_lattice_idxs=sky_lattice_idxs,
-            period_lattice_idxs=period_lattice_idx,
-            depth_lattice_idxs=depth_lattice_idx,
+            period_lattice_idxs=period_lattice_idxs,
+            depth_lattice_idxs=depth_lattice_idxs,
         )
-        f0 = float(self.f0[f0_idx] + f0_shift)
-        modulation_depth = np.asarray(
-            self.modulation_depth_at(depth_class)[modulation_depth_idx]
+        f0 = self.f0[f0_idxs] + f0_shift
+        modulation_depth = (
+            self.modulation_depth[modulation_depth_idxs]
+            + self.depth_shift_fractions[depth_class] * self.modulation_depth_step
         )
-        omega = float(self.omega_at(int(omega2_class))[period_idx])
-        ap = ap_from_modulation_depth(modulation_depth, f0=f0, omega=np.asarray(omega))
-        return Parameters(
-            f0=f0,
-            ap=float(ap),
-            period=2.0 * np.pi / omega,
-            phi_b=2.0 * np.pi * phase_idx / n_phi,
-            alpha=float(self.alpha[sky_idx]),
-            delta=float(self.delta[sky_idx]),
+        omega2 = (
+            self.omega2[period_idxs]
+            + self.omega2_shift_fractions[omega2_class] * self.omega2_step[period_idxs]
         )
+        omega = np.sqrt(omega2)
+        arrays = {
+            "f0": f0,
+            "ap": ap_from_modulation_depth(modulation_depth, f0=f0, omega=omega),
+            "period": 2.0 * np.pi / omega,
+            "phi_b": 2.0 * np.pi * phase_idxs / n_phi,
+            "alpha": self.alpha[sky_idxs],
+            "delta": self.delta[sky_idxs],
+        }
+        return arrays
 
     @classmethod
     def over_f0_interval(
@@ -532,43 +589,50 @@ class TemplateBank(NamedTuple):
             sky_lattice_idxs=sky_lattice_idxs,
         )
 
-    @classmethod
-    def around_point(
-        cls,
+    def all_templates(self) -> TemplateMask:
+        """Every template of this bank.
+
+        Returns:
+            True everywhere.
+        """
+        template_mask = TemplateMask(
+            f0_mask=np.ones(self.f0.size, dtype=bool),
+            period_mask=np.ones(self.omega2.size, dtype=bool),
+            modulation_depth_mask=np.ones(self.modulation_depth.size, dtype=bool),
+            sky_mask=np.ones(self.alpha.size, dtype=bool),
+        )
+        return template_mask
+
+    def templates_around(
+        self,
         tiling: LatticeTiling,
         point: Parameters,
         *,
         velocity: Float[np.ndarray, "n_sft 3"],
-        window: Window,
         n_sky_neighbours: int,
         n_steps: int,
-    ) -> "TemplateBank":
-        """The search's own lattice points around one source, anchored on the box.
+    ) -> TemplateMask:
+        """This bank's templates around one source.
 
         Args:
             tiling: The lattice, over the box the sources were drawn from.
             point: The parameters searched around.
             velocity: Detector velocity `v/c` at each SFT, every detector.
-            window: The window the SFTs were made with.
             n_sky_neighbours: Number of sky lattice points searched around the source.
             n_steps: Number of base grid points each side of the source, per orbital
                 axis.
 
         Returns:
-            The bank's subset, its lattice indices and shifts those of the full bank.
+            True at the templates around the source, False everywhere else.
         """
-        f0_low, f0_high = tiling.prior.f0
-        bank = cls.over_f0_interval(
-            tiling, f0_low=f0_low, f0_high=f0_high, velocity=velocity, window=window
-        )
         # the sky lattice points nearest the source in mismatch, not in angle: near the
         # ecliptic a cell is many times taller in latitude than it is wide
         g_sky_diag, sky_eigenvectors = sky_metric(
-            velocity, f0=bank.f0_centre, g_f0f0=tiling.g_f0f0
+            velocity, f0=self.f0_centre, g_f0f0=tiling.g_f0f0
         )
         lattice_coords = (
             np.asarray(
-                sky_direction(jnp.asarray(bank.alpha), jnp.asarray(bank.delta))
+                sky_direction(jnp.asarray(self.alpha), jnp.asarray(self.delta))
             ).T
             @ sky_eigenvectors
         )
@@ -579,33 +643,28 @@ class TemplateBank(NamedTuple):
             @ sky_eigenvectors
         )
         sky_mismatch = ((lattice_coords - source_coords) ** 2 * g_sky_diag).sum(axis=1)
-        sky_kept = np.argsort(sky_mismatch)[:n_sky_neighbours]
 
         # the ap block the source's omega^2 points are laid on
         ap_block_highs = [ap_block.ap_high for ap_block in tiling.ap_blocks[:-1]]
         source_ap_block_idx = int(np.searchsorted(ap_block_highs, float(point.ap)))
-        block_omega2 = np.flatnonzero(bank.ap_block_idxs == source_ap_block_idx)
-        omega2_kept = block_omega2[
-            idxs_around(
-                bank.omega2[block_omega2], float(point.omega) ** 2, n_steps=n_steps
-            )
-        ]
-        f0_kept = idxs_around(bank.f0, float(point.f0), n_steps=n_steps)
+        block_omega2 = np.flatnonzero(self.ap_block_idxs == source_ap_block_idx)
+        omega2_kept = idxs_around(
+            self.omega2[block_omega2], float(point.omega) ** 2, n_steps=n_steps
+        )
+        f0_kept = idxs_around(self.f0, float(point.f0), n_steps=n_steps)
         depth_kept = idxs_around(
-            bank.modulation_depth, float(point.modulation_depth), n_steps=n_steps
+            self.modulation_depth, float(point.modulation_depth), n_steps=n_steps
         )
-        return bank._replace(
-            f0=bank.f0[f0_kept],
-            f0_lattice_idxs=bank.f0_lattice_idxs[f0_kept],
-            modulation_depth=bank.modulation_depth[depth_kept],
-            modulation_depth_lattice_idxs=bank.modulation_depth_lattice_idxs[
-                depth_kept
-            ],
-            omega2=bank.omega2[omega2_kept],
-            omega2_lattice_idxs=bank.omega2_lattice_idxs[omega2_kept],
-            omega2_step=bank.omega2_step[omega2_kept],
-            ap_block_idxs=bank.ap_block_idxs[omega2_kept],
-            alpha=bank.alpha[sky_kept],
-            delta=bank.delta[sky_kept],
-            sky_lattice_idxs=bank.sky_lattice_idxs[sky_kept],
+        sky_kept = np.argsort(sky_mismatch)[:n_sky_neighbours]
+
+        template_mask = TemplateMask(
+            f0_mask=np.zeros(self.f0.size, dtype=bool),
+            period_mask=np.zeros(self.omega2.size, dtype=bool),
+            modulation_depth_mask=np.zeros(self.modulation_depth.size, dtype=bool),
+            sky_mask=np.zeros(self.alpha.size, dtype=bool),
         )
+        template_mask.f0_mask[f0_kept] = True
+        template_mask.period_mask[block_omega2[omega2_kept]] = True
+        template_mask.modulation_depth_mask[depth_kept] = True
+        template_mask.sky_mask[sky_kept] = True
+        return template_mask

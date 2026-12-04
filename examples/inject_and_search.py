@@ -82,8 +82,8 @@ def top_candidates(
     layout = band_search.layout
     for sky_idxs in layout.sky_batches(search_loop_config.sky_batch_size):
         for top in band_search.search_sky_batch(sky_idxs):
-            toplist.add_top(top, layout.bank)
-    return toplist.descending()
+            toplist.add_top(top)
+    return toplist.descending(layout.bank)
 
 
 def main() -> None:

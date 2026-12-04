@@ -256,6 +256,7 @@ def top_k_templates(
     max_statistic: Float[Array, "n_f0 n_batch_period n_batch_depth"],
     phase_idxs: Int[Array, "n_f0 n_batch_period n_batch_depth"],
     ap_in_range: Bool[Array, "n_batch_period n_batch_depth"],
+    f0_mask: Bool[Array, " n_f0"],
     toplist_f0_idxs: Int[Array, "n_toplist n_member"],
     *,
     n_top: int,
@@ -270,7 +271,8 @@ def top_k_templates(
         max_statistic: Maximum of `S` over the orbital phase at every template of
             the grid.
         phase_idxs: Index of the orbital phase each maximum sits at.
-        ap_in_range: Whether each (period, modulation depth) has ap in its ap block.
+        ap_in_range: Whether each (period, modulation depth) is searched.
+        f0_mask: Whether each f0 point is searched.
         toplist_f0_idxs: The f0 points each toplist covers, padded past the grid.
         n_top: Number of templates kept per toplist.
 
@@ -280,9 +282,7 @@ def top_k_templates(
     """
     n_f0, n_periods, n_modulation_depths = max_statistic.shape
     n_templates_per_f0 = n_periods * n_modulation_depths
-    # top_k ranks NaN above every number, so a NaN statistic is dropped with the
-    # out-of-box ones
-    keep = ap_in_range[None] & ~jnp.isnan(max_statistic)
+    keep = ap_in_range[None] & f0_mask[:, None, None]
     ap_in_range_max_statistic = jnp.where(keep, max_statistic, -jnp.inf)
     # each toplist's f0 points, a padding point scoring -inf
     toplist_max_statistic = jnp.take(

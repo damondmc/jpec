@@ -89,11 +89,14 @@ class BankLayout(NamedTuple):
     n_batch_depths: int
     n_phi: int
 
-    def sky_batches(self, sky_batch_size: int) -> list[Int[np.ndarray, " n_sky"]]:
-        """The bank's sky points in batches, each of one omega^2 class.
+    def sky_batches(
+        self, sky_batch_size: int, sky_mask: Bool[np.ndarray, " n_sky"]
+    ) -> list[Int[np.ndarray, " n_sky"]]:
+        """The bank's searched sky points in batches, each of one omega^2 class.
 
         Args:
             sky_batch_size: Number of sky points per batch, at most.
+            sky_mask: Whether each sky point is searched.
 
         Returns:
             The sky indices of each batch, class after class, increasing within one.
@@ -101,7 +104,7 @@ class BankLayout(NamedTuple):
         omega2_class = self.bank.omega2_class
         batches = []
         for class_idx in range(self.omega.shape[0]):
-            sky_idxs = np.flatnonzero(omega2_class == class_idx)
+            sky_idxs = np.flatnonzero((omega2_class == class_idx) & sky_mask)
             batches.extend(
                 sky_idxs[start_idx : start_idx + sky_batch_size]
                 for start_idx in range(0, sky_idxs.size, sky_batch_size)

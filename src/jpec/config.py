@@ -105,14 +105,14 @@ class SearchLoopConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # sky points per transform, which share its basis
-    sky_batch_size: int = Field(default=8, ge=1)
+    # sky points per transform call, each with its own basis
+    sky_batch_size: int = Field(default=1, ge=1)
     # trial periods per transform
     period_batch_size: int = Field(default=16, ge=1)
     # f0 points matched at once
     f0_batch_size: int = Field(default=32, ge=1)
     # f0 bin fractions across one bin the templates are built at
-    n_f0_bin_fractions: int = Field(default=8, ge=1)
+    n_f0_bin_fractions: int = Field(default=4, ge=1)
     # share of each modulation depth's harmonics matched
     harmonic_fraction: float = Field(default=1.0, gt=0.0, le=1.0)
     # largest mismatch the orbital phase grid may leave
@@ -212,7 +212,7 @@ class InjectionTrialConfig(BaseModel):
     # sources drawn, each injected at one amplitude
     n_injections: int = Field(default=500, ge=1)
     # sqrt(Sn) / h0 range each source's amplitude is drawn over, uniform in log
-    sensitivity_depth: tuple[float, float] = (15.0, 45.0)
+    sensitivity_depth: tuple[float, float] = (15.0, 40.0)
     # lattice steps each side of the source, per orbital axis
     n_steps: int = Field(default=2, ge=1)
     # sky lattice points searched around it, nearest in mismatch

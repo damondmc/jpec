@@ -2,8 +2,8 @@ r"""Check the SFT files agree band to band, and write what a setup needs of them
 
 Usage:
 
-  jpec check-sft "data_sfdb/*Fmin203.0*.sft" --window tukey 0.5 \
-      --output setup/sfdb_204_metadata.json
+  jpec check-sft "/path/to/sfts/*.sft" --window tukey 0.5 \
+      --output setup/metadata/o4a_sfdb/sfdb_204_metadata.json
 """
 
 import argparse
@@ -167,6 +167,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--output",
-        default="setup/sft_metadata.json",
+        default="setup/metadata/sft_metadata.json",
         help="JSON file the metadata is written to",
     )

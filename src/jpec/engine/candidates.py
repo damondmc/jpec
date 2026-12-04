@@ -1,6 +1,5 @@
 """What the search loop scores, and what is kept of it."""
 
-import heapq
 from typing import NamedTuple
 
 import numpy as np
@@ -65,33 +64,9 @@ class TopTemplates(NamedTuple):
     doppler_references: Float[np.ndarray, " n_top"]
     n_phi: int
 
-    def candidate(self, bank: TemplateBank, rank: int) -> Candidate:
-        """One of the templates as a candidate.
-
-        Args:
-            bank: The bank the templates were scored on.
-            rank: Rank of the template, 0 for the top one.
-
-        Returns:
-            The template's statistic and parameters.
-        """
-        parameters = bank.parameters(
-            sky_idx=self.sky_idx,
-            f0_idx=int(self.f0_idxs[rank]),
-            period_idx=int(self.period_idxs[rank]),
-            modulation_depth_idx=int(self.modulation_depth_idxs[rank]),
-            phase_idx=int(self.phase_idxs[rank]),
-            n_phi=self.n_phi,
-        )
-        return Candidate(
-            statistic=float(self.max_statistic[rank]),
-            parameters=parameters,
-            doppler_reference=float(self.doppler_references[rank]),
-        )
-
 
 class Toplist:
-    """A heap queue of the top templates, at most `n_toplist` of them."""
+    """The top templates, at most `n_toplist`, kept as arrays of bank indices."""
 
     def __init__(self, n_toplist: int) -> None:
         """Start the toplist empty.
@@ -100,36 +75,108 @@ class Toplist:
             n_toplist: Number of templates kept.
         """
         self.n_toplist = n_toplist
-        self.kept: list[Candidate] = []
+        self.n_phi = 0
+        self.threshold = -np.inf
+        self.statistic = np.empty(0)
+        self.sky_idxs = np.empty(0, dtype=int)
+        self.f0_idxs = np.empty(0, dtype=int)
+        self.period_idxs = np.empty(0, dtype=int)
+        self.modulation_depth_idxs = np.empty(0, dtype=int)
+        self.phase_idxs = np.empty(0, dtype=int)
+        self.doppler_references = np.empty(0)
 
     @property
-    def lowest_kept_statistic(self) -> float:
-        """The statistic to beat: the lowest kept once the list is full."""
-        if len(self.kept) < self.n_toplist:
-            return -np.inf
-        return self.kept[0].statistic
+    def n_kept(self) -> int:
+        """Number of templates the toplist holds once trimmed."""
+        n_kept = min(self.statistic.size, self.n_toplist)
+        return n_kept
 
-    def add(self, candidate: Candidate) -> None:
-        """Keep a candidate if the list has room, or if it beats the lowest kept."""
-        if len(self.kept) < self.n_toplist:
-            heapq.heappush(self.kept, candidate)
-        elif candidate.statistic > self.kept[0].statistic:
-            heapq.heappushpop(self.kept, candidate)
-
-    def add_top(self, top: TopTemplates, bank: TemplateBank) -> None:
-        """Keep every one of the top templates that beats the lowest kept.
+    def add_top(self, top: TopTemplates) -> None:
+        """Keep every one of the top templates that beats the threshold.
 
         Args:
-            top: The top templates, top first.
-            bank: The bank they were scored on.
+            top: The top templates of one match, top first.
         """
-        for rank, statistic in enumerate(top.max_statistic.tolist()):
-            # top first, so once one fails to beat the lowest kept every later one
-            # does
-            if statistic <= self.lowest_kept_statistic:
-                break
-            self.add(top.candidate(bank, rank))
+        self.n_phi = top.n_phi
+        # top first, so the ones that beat the threshold lead
+        n_new = int(np.searchsorted(-top.max_statistic, -self.threshold, side="left"))
+        finite = np.isfinite(top.max_statistic[:n_new])
+        new_sky_idxs = np.full(n_new, top.sky_idx)
+        self.statistic = np.concatenate(
+            [self.statistic, top.max_statistic[:n_new][finite]]
+        )
+        self.sky_idxs = np.concatenate([self.sky_idxs, new_sky_idxs[finite]])
+        self.f0_idxs = np.concatenate([self.f0_idxs, top.f0_idxs[:n_new][finite]])
+        self.period_idxs = np.concatenate(
+            [self.period_idxs, top.period_idxs[:n_new][finite]]
+        )
+        self.modulation_depth_idxs = np.concatenate(
+            [self.modulation_depth_idxs, top.modulation_depth_idxs[:n_new][finite]]
+        )
+        self.phase_idxs = np.concatenate(
+            [self.phase_idxs, top.phase_idxs[:n_new][finite]]
+        )
+        self.doppler_references = np.concatenate(
+            [self.doppler_references, top.doppler_references[:n_new][finite]]
+        )
+        # trimmed once the arrays hold twice the toplist, so each template is
+        # copied a few times at most
+        if self.statistic.size > 2 * self.n_toplist:
+            self._trim()
 
-    def descending(self) -> list[Candidate]:
-        """What it kept, top first."""
-        return sorted(self.kept, reverse=True)
+    def _trim(self) -> None:
+        """Cut the arrays back to the top `n_toplist` and raise the threshold."""
+        partitioned = np.argpartition(-self.statistic, self.n_toplist - 1)
+        kept_idxs = partitioned[: self.n_toplist]
+        self.statistic = self.statistic[kept_idxs]
+        self.sky_idxs = self.sky_idxs[kept_idxs]
+        self.f0_idxs = self.f0_idxs[kept_idxs]
+        self.period_idxs = self.period_idxs[kept_idxs]
+        self.modulation_depth_idxs = self.modulation_depth_idxs[kept_idxs]
+        self.phase_idxs = self.phase_idxs[kept_idxs]
+        self.doppler_references = self.doppler_references[kept_idxs]
+        self.threshold = float(self.statistic.min())
+
+    def descending(self, bank: TemplateBank) -> list[Candidate]:
+        """What it kept, top first, as candidates.
+
+        Args:
+            bank: The bank the templates were scored on.
+
+        Returns:
+            The kept templates' statistics and parameters.
+        """
+        if self.statistic.size > self.n_toplist:
+            self._trim()
+        order = np.argsort(-self.statistic, kind="stable")
+        kept = bank.parameter_arrays(
+            sky_idxs=self.sky_idxs[order],
+            f0_idxs=self.f0_idxs[order],
+            period_idxs=self.period_idxs[order],
+            modulation_depth_idxs=self.modulation_depth_idxs[order],
+            phase_idxs=self.phase_idxs[order],
+            n_phi=self.n_phi,
+        )
+        rows = zip(
+            self.statistic[order].tolist(),
+            self.doppler_references[order].tolist(),
+            kept["f0"].tolist(),
+            kept["ap"].tolist(),
+            kept["period"].tolist(),
+            kept["phi_b"].tolist(),
+            kept["alpha"].tolist(),
+            kept["delta"].tolist(),
+            strict=True,
+        )
+        candidates = []
+        for statistic, reference, f0, ap, period, phi_b, alpha, delta in rows:
+            parameters = Parameters(
+                f0=f0, ap=ap, period=period, phi_b=phi_b, alpha=alpha, delta=delta
+            )
+            candidate = Candidate(
+                statistic=statistic,
+                parameters=parameters,
+                doppler_reference=reference,
+            )
+            candidates.append(candidate)
+        return candidates

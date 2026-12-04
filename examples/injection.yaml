@@ -16,21 +16,17 @@ trials:
   n_sky_neighbours: 10          # sky lattice points searched around it
   cos_iota: [-1.0, 1.0]         # inclination the sources are drawn over, isotropic
   psi: [0.0, 3.141592653589793] # rad, polarization angle
+  sensitivity_depth: [15.0, 40.0] # sqrt(Sn) / h0 each source's amplitude is drawn over,
+                                # uniform in log
 
-recovery_curve:
-  sensitivity_depth: [15.0, 30.0] # sqrt(Sn) / h0 of the first scan, loud to weak; a refinement
-                                # steps out by 2x when the scan misses the efficiency
-  n_amplitudes: 8
-  efficiency: 0.95              # the recovered fraction h0_ul is quoted at
-  tolerance: 0.05               # stop once h0_ul is known to this relative error
-  n_refinements: 4              # h0 points added one at a time at the fitted h0_ul until then
+efficiency: 0.95                # the recovered fraction h0_ul is quoted at
 
 search_loop:
-  sky_batch_size: 8             # sky points per transform, which share its orbital basis
+  sky_batch_size: 1             # sky points per transform call, each with its own basis
   period_batch_size: 16         # trial periods per transform; the orbital basis, a job's largest
                                 # memory term, grows with it
   f0_batch_size: 32             # f0 points matched at once, which caps the S(phi_b) held
-  n_f0_bin_fractions: 8         # f0 bin fractions across one bin; an f0 point takes the nearest
+  n_f0_bin_fractions: 4         # f0 bin fractions across one bin; an f0 point takes the nearest
   harmonic_fraction: 1.0        # share of each depth's harmonic_count matched; 0.6 loses 1e-3
                                 # of a matched signal's S
 
