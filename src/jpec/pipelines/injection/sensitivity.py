@@ -20,6 +20,10 @@ from jpec.config import InjectionSetup, read_json
 from jpec.constant import DAY
 from jpec.engine.data import SearchData
 from jpec.engine.loop import BandSearch
+from jpec.injection.makefakedata import (
+    makefakedata_command_sft_data,
+    makefakedata_sft_data,
+)
 from jpec.injection.population import draw_injections
 from jpec.injection.signal import (
     sft_with_simulated_signal,
@@ -30,6 +34,12 @@ from jpec.stat.efficiency import fit_efficiency
 
 # injections searched between two progress lines of the log
 N_INJECTIONS_PER_PROGRESS_LINE = 100
+# a source's SFT data at unit strain, by --signal name
+SIGNAL_SFT_DATA = {
+    "closed-form": simulated_signal_sft_data,
+    "makefakedata": makefakedata_sft_data,
+    "makefakedata-command": makefakedata_command_sft_data,
+}
 
 
 def measure_sensitivity_depth(
@@ -40,7 +50,7 @@ def measure_sensitivity_depth(
     Args:
         run_logger: The run's log and output.
         setup: The injection setup.
-        args: The parsed flags, carrying `setup` and `seed`.
+        args: The parsed flags, carrying `setup`, `seed` and `signal`.
     """
     started = time.perf_counter()
     trials_config = setup.trials
@@ -83,6 +93,8 @@ def measure_sensitivity_depth(
     run_logger.injection_summary(
         setup, search_data, setup_path=args.setup, seed=args.seed
     )
+    run_logger.info(f"Signal: {args.signal}")
+    signal_sft_data = SIGNAL_SFT_DATA[args.signal]
 
     # the search job's bank over the prior and its search, built once
     tiling = LatticeTiling.from_dict(setup.tiling)
@@ -112,7 +124,7 @@ def measure_sensitivity_depth(
     ):
         injected_sfts = []
         for noise_sft in noise_sfts:
-            unit_injection_sft = simulated_signal_sft_data(
+            unit_injection_sft = signal_sft_data(
                 noise_sft, injection, t_ref=search_data.t_ref
             )
             injected_sft = sft_with_simulated_signal(
@@ -177,6 +189,7 @@ def measure_sensitivity_depth(
         {
             "setup": args.setup,
             "seed": args.seed,
+            "signal": args.signal,
             "mismatch": setup.tiling["mismatch"],
             "thresholds": thresholds,
             "t_ref": search_data.t_ref,
@@ -242,3 +255,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--setup", required=True, help="jpec injection-setup result")
     parser.add_argument("--seed", type=int, default=0, help="seed of the drawn sources")
+    parser.add_argument(
+        "--signal",
+        choices=list(SIGNAL_SFT_DATA),
+        default="closed-form",
+        help="how the source's SFT data is made",
+    )
