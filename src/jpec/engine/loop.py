@@ -23,9 +23,10 @@ from jpec.engine.match import (
 )
 from jpec.engine.transform import (
     data_harmonics_per_sky_point,
+    modulation_spectrum_per_sky_point,
     weighted_excess_power_per_reference,
 )
-from jpec.stat.matched_filter import orbital_phase_mod_2pi
+from jpec.stat.data_harmonics import data_harmonics_plan
 
 
 def padded_windows(
@@ -113,10 +114,8 @@ class BandSearch:
             zero outside it, on the device.
         template_norms_squared: Each template's squared norm over its first
             harmonics, harmonic by harmonic, on the device.
-        orbital_phase: Orbital phase in detector time at each trial period and SFT,
-            per omega^2 class [rad], on the device.
-        omega: Orbital angular frequency of each trial period, per omega^2 class
-            [rad/s], on the device.
+        harmonics_plan: Where the SFTs sit on the modulation spectrum's time grid
+            and where each trial period's harmonics read it, per omega^2 class.
         f0_doppler_references: Frequency each base f0 point is Doppler-corrected at
             [Hz].
         ap_in_range_per_classes: Each template batch's ap mask, per combination of a
@@ -180,10 +179,17 @@ class BandSearch:
             templates, n_pad=layout.n_pad
         )
         self.template_norms_squared = template_norms_squared(templates)
-        self.orbital_phase = jnp.asarray(
-            orbital_phase_mod_2pi(search_data.times, layout.omega)
+        # no sky position's Roemer delay exceeds the detector's distance from the
+        # barycenter [light-s]
+        detector_distances = np.linalg.norm(np.asarray(search_data.position), axis=1)
+        max_delay = float(detector_distances.max())
+        batch_j_max = [batch.j_max for batch in layout.template_batches]
+        self.harmonics_plan = data_harmonics_plan(
+            times=search_data.times,
+            omega=layout.omega,
+            j_max=max(batch_j_max),
+            max_delay=max_delay,
         )
-        self.omega = jnp.asarray(layout.omega)
         self.f0_doppler_references = np.asarray(layout.doppler_references)[
             np.asarray(layout.doppler_reference_idxs)
         ]
@@ -281,38 +287,63 @@ class BandSearch:
             mean_power=search_data.mean_power,
         )
 
-    def transform(
+    def modulation_spectrum(
         self,
         weighted_excess_power: Float[
             Array, "n_sky n_ref n_sft n_transformed_bin"
         ],
         solar_roemer_delays: Float[Array, "n_sky n_sft"],
-        omega2_class: int,
-        template_batch: TemplateBatch,
-    ) -> Complex[
-        Array, "n_sky n_ref n_batch_period n_harmonic n_transformed_bin"
-    ]:
-        """Transform a sky batch at one template batch's periods.
+    ) -> Complex[Array, "n_sky n_ref n_nu n_transformed_bin"]:
+        """Transform a sky batch along time, for every trial period at once.
 
         Args:
             weighted_excess_power: The Doppler-corrected band of each sky point.
             solar_roemer_delays: Solar System Roemer delay at each sky point and SFT
                 [s].
+
+        Returns:
+            The modulation spectrum at each sky point and Doppler reference.
+        """
+        plan = self.harmonics_plan
+        return modulation_spectrum_per_sky_point(
+            weighted_excess_power=weighted_excess_power,
+            solar_roemer_delays=solar_roemer_delays,
+            grid_idxs=plan.grid_idxs,
+            grid_fractions=plan.grid_fractions,
+            grid_correction=plan.grid_correction,
+            time_step=plan.time_step,
+            n_fft=plan.n_fft,
+            n_nu=plan.n_nu,
+        )
+
+    def transform(
+        self,
+        spectrum: Complex[Array, "n_sky n_ref n_nu n_transformed_bin"],
+        omega2_class: int,
+        template_batch: TemplateBatch,
+    ) -> Complex[
+        Array, "n_sky n_ref n_batch_period n_harmonic n_transformed_bin"
+    ]:
+        """Read one template batch's data harmonics from a sky batch's spectrum.
+
+        Args:
+            spectrum: The modulation spectrum of each sky point.
             omega2_class: Omega^2 class of the sky batch's points.
-            template_batch: The template batch whose periods the transform runs at.
+            template_batch: The template batch whose periods are read.
 
         Returns:
             `F[j, k]` at each sky point, Doppler reference and trial period.
         """
+        plan = self.harmonics_plan
         return data_harmonics_per_sky_point(
-            weighted_excess_power=weighted_excess_power,
-            orbital_phase=self.orbital_phase,
-            omega=self.omega,
-            solar_roemer_delays=solar_roemer_delays,
+            spectrum=spectrum,
+            nu_idxs=plan.nu_idxs,
+            nu_weights=plan.nu_weights,
+            factors=plan.factors,
             omega2_class=omega2_class,
             period_start_idx=template_batch.period_start_idx,
             period_batch_size=self.layout.period_batch_size,
-            j_max=template_batch.n_harmonics,
+            j_max=template_batch.j_max,
         )
 
     def match(
@@ -467,6 +498,10 @@ class BandSearch:
         weighted_excess_power = jnp.stack(
             [self.doppler_correct(int(sky_idx)) for sky_idx in sky_idxs]
         )
+        spectrum = self.modulation_spectrum(
+            weighted_excess_power=weighted_excess_power,
+            solar_roemer_delays=solar_roemer_delays,
+        )
         sky_shifts = [self.sky_shifts(int(sky_idx)) for sky_idx in sky_idxs]
         previous_unpack = None
         for batch_idx, template_batch in enumerate(self.layout.template_batches):
@@ -474,8 +509,7 @@ class BandSearch:
                 continue
             batch_period_depth_mask = jnp.asarray(batch_period_depth_masks[batch_idx])
             data_harmonics = self.transform(
-                weighted_excess_power=weighted_excess_power,
-                solar_roemer_delays=solar_roemer_delays,
+                spectrum=spectrum,
                 omega2_class=omega2_class,
                 template_batch=template_batch,
             )

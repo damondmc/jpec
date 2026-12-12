@@ -6,7 +6,11 @@ import jax
 from jaxtyping import Array, Complex, Float, Int
 
 from jpec.detector.doppler import doppler_corrected_mean_power, doppler_corrected_power
-from jpec.stat.matched_filter import barycenter_orbital_phase, data_harmonics
+from jpec.stat.data_harmonics import (
+    KERNEL_WIDTH,
+    data_harmonics,
+    modulation_spectrum,
+)
 
 
 @partial(jax.jit, static_argnames="n_transformed_bins")
@@ -84,14 +88,67 @@ def weighted_excess_power_per_reference(
     return jax.lax.map(at_reference, (doppler_references, transformed_start_idxs))
 
 
-@partial(jax.jit, static_argnames=("period_batch_size", "j_max"))
-def data_harmonics_per_sky_point(
+@partial(jax.jit, static_argnames=("n_fft", "n_nu"))
+def modulation_spectrum_per_sky_point(
     weighted_excess_power: Float[
         Array, "n_sky n_ref n_sft n_transformed_bin"
     ],
-    orbital_phase: Float[Array, "n_class n_period n_sft"],
-    omega: Float[Array, "n_class n_period"],
     solar_roemer_delays: Float[Array, "n_sky n_sft"],
+    grid_idxs: Int[Array, " n_sft"],
+    grid_fractions: Float[Array, " n_sft"],
+    grid_correction: Float[Array, " n_fft"],
+    *,
+    time_step: float,
+    n_fft: int,
+    n_nu: int,
+) -> Complex[Array, "n_sky n_ref n_nu n_transformed_bin"]:
+    """The modulation spectrum of a sky batch, per Doppler reference.
+
+    Args:
+        weighted_excess_power: The Doppler-corrected band `P[n, k]` of each sky
+            point, per Doppler reference.
+        solar_roemer_delays: Solar System Roemer delay `R_n` at each sky point
+            and SFT [s].
+        grid_idxs: Whole part of each SFT midpoint in cells from the time grid's
+            centre.
+        grid_fractions: The rest of each SFT midpoint [cells].
+        grid_correction: Factor on each cell of the time grid before the FFT.
+        time_step: Cell length of the time grid [s].
+        n_fft: Number of cells of the time grid.
+        n_nu: Number of FFT frequencies kept, from zero.
+
+    Returns:
+        The spectrum at each sky point and Doppler reference.
+    """
+
+    def at_sky_point(
+        sky_power: Float[Array, "n_ref n_sft n_transformed_bin"],
+        roemer_delays: Float[Array, " n_sft"],
+    ) -> Complex[Array, "n_ref n_nu n_transformed_bin"]:
+        at_reference = partial(
+            modulation_spectrum,
+            roemer_delays=roemer_delays,
+            grid_idxs=grid_idxs,
+            grid_fractions=grid_fractions,
+            grid_correction=grid_correction,
+            time_step=time_step,
+            n_fft=n_fft,
+            n_nu=n_nu,
+        )
+        # one reference's time grid in memory at a time
+        return jax.lax.map(at_reference, sky_power)
+
+    per_sky_point = jax.vmap(at_sky_point)
+    spectrum = per_sky_point(weighted_excess_power, solar_roemer_delays)
+    return spectrum
+
+
+@partial(jax.jit, static_argnames=("period_batch_size", "j_max"))
+def data_harmonics_per_sky_point(
+    spectrum: Complex[Array, "n_sky n_ref n_nu n_transformed_bin"],
+    nu_idxs: Int[Array, "n_class n_period n_harmonic"],
+    nu_weights: Float[Array, "n_class n_period n_harmonic kernel_width"],
+    factors: Complex[Array, "n_class n_period n_harmonic"],
     omega2_class: Int[Array, ""],
     period_start_idx: Int[Array, ""],
     *,
@@ -105,14 +162,11 @@ def data_harmonics_per_sky_point(
         x_n = omega t_n + omega R_n,   F[j, k] = <exp(-i j x_n) P[n, k]>_n
 
     Args:
-        weighted_excess_power: The Doppler-corrected band `P[n, k]` of each sky
-            point, per Doppler reference.
-        orbital_phase: Orbital phase `omega t_n mod 2 pi` in detector time at each
-            trial period and SFT, per omega^2 class [rad].
-        omega: Orbital angular frequency of each trial period, per omega^2 class
-            [rad/s].
-        solar_roemer_delays: Solar System Roemer delay `R_n` at each sky point
-            and SFT [s].
+        spectrum: The modulation spectrum of each sky point, per Doppler reference.
+        nu_idxs: First FFT frequency each (period, harmonic) reads, per omega^2
+            class.
+        nu_weights: Kernel weight on each of the frequencies it reads.
+        factors: Factor on each (period, harmonic) after the reading.
         omega2_class: Omega^2 class of the sky batch.
         period_start_idx: First trial period of the run.
         period_batch_size: Number of trial periods in the run.
@@ -121,19 +175,27 @@ def data_harmonics_per_sky_point(
     Returns:
         `F[j, k]` at each sky point, Doppler reference and trial period of the run.
     """
-    n_sfts = orbital_phase.shape[-1]
-    run_phase = jax.lax.dynamic_slice(
-        orbital_phase,
+    run_idxs = jax.lax.dynamic_slice(
+        nu_idxs,
         (omega2_class, period_start_idx, 0),
-        (1, period_batch_size, n_sfts),
+        (1, period_batch_size, j_max),
     )[0]
-    run_omega = jax.lax.dynamic_slice(
-        omega, (omega2_class, period_start_idx), (1, period_batch_size)
+    run_weights = jax.lax.dynamic_slice(
+        nu_weights,
+        (omega2_class, period_start_idx, 0, 0),
+        (1, period_batch_size, j_max, KERNEL_WIDTH),
     )[0]
-    phase = barycenter_orbital_phase(
-        orbital_phase=run_phase,
-        omega=run_omega,
-        solar_roemer_delays=solar_roemer_delays,
+    run_factors = jax.lax.dynamic_slice(
+        factors,
+        (omega2_class, period_start_idx, 0),
+        (1, period_batch_size, j_max),
+    )[0]
+    read = partial(
+        data_harmonics,
+        nu_idxs=run_idxs,
+        nu_weights=run_weights,
+        factors=run_factors,
     )
-    per_reference = jax.vmap(partial(data_harmonics, j_max=j_max), in_axes=(0, None))
-    return jax.vmap(per_reference)(weighted_excess_power, phase)
+    per_sky_point_and_reference = jax.vmap(jax.vmap(read))
+    run_data_harmonics = per_sky_point_and_reference(spectrum)
+    return run_data_harmonics

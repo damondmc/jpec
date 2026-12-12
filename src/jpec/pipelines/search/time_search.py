@@ -113,6 +113,14 @@ def run(args: argparse.Namespace) -> None:
         delta=jnp.asarray(bank.delta[sky_idxs]),
     )
 
+    modulation_spectrum = partial(
+        band_search.modulation_spectrum,
+        weighted_excess_power=weighted_excess_power,
+        solar_roemer_delays=solar_roemer_delays,
+    )
+    spectrum_seconds = mean_seconds(modulation_spectrum, repeats=args.repeats)
+    spectrum = modulation_spectrum()
+
     n_templates = n_f0_points * period_batch_size * n_batch_depths
     transform_seconds, match_seconds = [], []
     transform_work = []
@@ -128,8 +136,7 @@ def run(args: argparse.Namespace) -> None:
         batch = layout.template_batches[batch_idx]
         transform = partial(
             band_search.transform,
-            weighted_excess_power=weighted_excess_power,
-            solar_roemer_delays=solar_roemer_delays,
+            spectrum=spectrum,
             omega2_class=omega2_class,
             template_batch=batch,
         )
@@ -146,8 +153,8 @@ def run(args: argparse.Namespace) -> None:
             f0_mask=f0_mask,
         )
         match_seconds.append(mean_seconds(match, repeats=args.repeats))
-        half_harmonics = max(batch.n_harmonics // 2, 1)
-        half_data_harmonics = batch_data_harmonics[:, :, :half_harmonics]
+        half_j_max = max(batch.j_max // 2, 1)
+        half_data_harmonics = batch_data_harmonics[:, :, :half_j_max]
         half_match = partial(
             band_search.match,
             data_harmonics=half_data_harmonics,
@@ -157,29 +164,30 @@ def run(args: argparse.Namespace) -> None:
             f0_mask=f0_mask,
         )
         half_match_seconds = mean_seconds(half_match, repeats=args.repeats)
-        for n_harmonics, seconds in [
-            (batch.n_harmonics, match_seconds[-1]),
-            (half_harmonics, half_match_seconds),
+        for matched_j_max, seconds in [
+            (batch.j_max, match_seconds[-1]),
+            (half_j_max, half_match_seconds),
         ]:
             match_fit_seconds.append(seconds)
             match_fit_work.append(
                 [
-                    n_templates * n_harmonics * (n_window_bins + layout.n_pad),
+                    n_templates * matched_j_max * (n_window_bins + layout.n_pad),
                     n_templates * layout.n_phi,
                 ]
             )
-        # multiply-adds of the transform at one sky point and reference
+        # harmonics the transform reads off the spectrum at one sky point and reference
         transform_work.append(
-            period_batch_size
-            * batch.n_harmonics
-            * search_data.n_sfts
-            * n_transformed_bins
+            period_batch_size * batch.j_max * n_transformed_bins
         )
 
     # seconds per call, and calls per sky point
     stages = {
         "doppler correction": (
             doppler_seconds / n_doppler_refs,
+            n_doppler_refs,
+        ),
+        "modulation spectrum": (
+            spectrum_seconds / (sky_batch_size * n_doppler_refs),
             n_doppler_refs,
         ),
         "transform": (
@@ -202,12 +210,15 @@ def run(args: argparse.Namespace) -> None:
     )
 
     # what jpec search-setup prices a job with: seconds per SFT bin of the Doppler
-    # correction at one reference, per multiply-add of the transform at one sky point
-    # and reference, its share of the batch's basis included, over the batches timed,
-    # and the match's two rates
+    # correction at one reference, per spread SFT and time-grid cell of the modulation
+    # spectrum per bin at one reference, per harmonic read off the spectrum at one
+    # sky point and reference over the batches timed, and the match's two rates
+    harmonics_plan = band_search.harmonics_plan
+    spectrum_work = (search_data.n_sfts + harmonics_plan.n_fft) * n_transformed_bins
     rates = {
         "doppler_correction": stages["doppler correction"][0]
         / (search_data.n_sfts * search_data.n_band_bins),
+        "modulation_spectrum": stages["modulation spectrum"][0] / spectrum_work,
         "data_harmonics": sum(transform_seconds)
         / (sky_batch_size * n_doppler_refs)
         / sum(transform_work),

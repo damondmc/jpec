@@ -5,6 +5,8 @@ import pytest
 from signals import (
     DAY,
     Case,
+    data_harmonics_at,
+    direct_data_harmonics,
     harmonic_transform,
     orbit_offset,
     search_data_harmonics,
@@ -16,11 +18,7 @@ from jpec.detector.sft import SFTData
 from jpec.detector.site import Detector
 from jpec.noise.floor import noise_floor
 from jpec.noise.gaussian import gaussian_noise_sft
-from jpec.stat.matched_filter import (
-    data_harmonics,
-    harmonic_overlap,
-    statistic_over_phase,
-)
+from jpec.stat.matched_filter import harmonic_overlap, statistic_over_phase
 from jpec.waveform.harmonics import harmonic_count, theta_sample_count
 from jpec.waveform.plane import arc_bin_offsets, plane_from_arc, template_plane
 from jpec.waveform.track import observed_frequency
@@ -37,7 +35,11 @@ NOISE_SIGMA = (
 
 def plane_harmonics(plane, theta, j_max):
     """Data harmonics of a plane at these orbital phases."""
-    return data_harmonics(plane, theta, j_max=j_max)
+    # at omega = 1 rad/s the phase is the time
+    harmonics = data_harmonics_at(
+        plane, theta, omega=1.0, delays=np.zeros(np.shape(theta)), j_max=j_max
+    )
+    return harmonics
 
 
 def test_data_harmonics_match_the_fft_on_a_uniform_grid(case: Case, theta):
@@ -48,9 +50,32 @@ def test_data_harmonics_match_the_fft_on_a_uniform_grid(case: Case, theta):
         window=case.window,
     )
     j_max = harmonic_count(case.modulation_depth_bins)
-    direct = plane_harmonics(plane, theta, j_max)
+    transformed = plane_harmonics(plane, theta, j_max)
     fast = harmonic_transform(plane)[1 : j_max + 1]
-    np.testing.assert_allclose(direct, fast, atol=1e-12)
+    rms = np.sqrt(np.mean(np.abs(fast) ** 2))
+    np.testing.assert_allclose(transformed, fast, atol=2e-4 * rms)
+
+
+@pytest.mark.parametrize(
+    ("span_days", "period_days"),
+    [(3.0, 7.0), (20.0, 7.0), (237.0, 7.0), (237.0, 150.0)],
+)
+def test_data_harmonics_match_the_direct_sum(span_days, period_days):
+    """Gaps and Roemer delays: the transform keeps to the direct sum over the SFTs."""
+    rng = np.random.default_rng(2)
+    times = np.arange(0.0, span_days * DAY, 1024.0)
+    # a third of the SFTs missing, and the epoch off the data's centre
+    times = times[rng.random(times.size) > 0.3] - 0.4 * span_days * DAY
+    delays = rng.uniform(-500.0, 500.0, times.size)
+    power = rng.normal(size=(times.size, 4))
+    omega = 2.0 * np.pi / (period_days * DAY)
+    j_max = 50
+    transformed = data_harmonics_at(
+        power, times, omega=omega, delays=delays, j_max=j_max
+    )
+    exact = direct_data_harmonics(power, times + delays, np.array([omega]), j_max)[0]
+    rms = np.sqrt(np.mean(np.abs(exact) ** 2))
+    np.testing.assert_allclose(transformed, exact, atol=2e-4 * rms)
 
 
 def test_gappy_harmonics_converge_with_more_sfts(case: Case):

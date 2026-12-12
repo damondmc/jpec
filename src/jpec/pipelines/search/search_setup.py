@@ -33,10 +33,16 @@ from jpec.detector.site import Observation, reference_epoch
 from jpec.engine.data import freq_band_edges
 from jpec.engine.layout import BankLayout, bank_layout
 from jpec.pipelines.monitor import RunLogger
+from jpec.stat.data_harmonics import (
+    KERNEL_WIDTH,
+    DataHarmonicsPlan,
+    data_harmonics_plan,
+)
 from jpec.waveform.window import Window
 
 COMPLEX64_BYTES = 8
 FLOAT32_BYTES = 4
+INT32_BYTES = 4
 
 
 def f0_interval_layout(
@@ -85,6 +91,32 @@ def f0_interval_layout(
     return layout, freq_low, freq_high, n_band_bins
 
 
+def layout_harmonics_plan(
+    layout: BankLayout, observation: Observation
+) -> DataHarmonicsPlan:
+    """The data harmonics plan a search over a laid-out bank builds.
+
+    Args:
+        layout: The bank laid out on the band.
+        observation: The SFT epochs and detector motion of the search.
+
+    Returns:
+        The plan, as `BandSearch` builds it.
+    """
+    # no sky position's Roemer delay exceeds the detector's distance from the
+    # barycenter [light-s]
+    detector_distances = np.linalg.norm(observation.position, axis=1)
+    max_delay = float(detector_distances.max())
+    batch_j_max = [batch.j_max for batch in layout.template_batches]
+    plan = data_harmonics_plan(
+        times=observation.times,
+        omega=layout.omega,
+        j_max=max(batch_j_max),
+        max_delay=max_delay,
+    )
+    return plan
+
+
 def search_memory_gb(
     layout: BankLayout,
     *,
@@ -92,6 +124,7 @@ def search_memory_gb(
     n_sfts: int,
     sky_batch_size: int,
     f0_batch_size: int,
+    harmonics_plan: DataHarmonicsPlan,
 ) -> float:
     """Giga-bytes a search over a band holds at its peak.
 
@@ -101,20 +134,24 @@ def search_memory_gb(
         n_sfts: Number of SFTs over every detector.
         sky_batch_size: Number of sky points per transform.
         f0_batch_size: Number of f0 points matched at once.
+        harmonics_plan: The search's data harmonics plan.
 
     Returns:
         Peak giga-bytes the search holds.
     """
     # the SFT time series and the floor
     loaded_bytes = n_sfts * n_band_bins * (COMPLEX64_BYTES + FLOAT32_BYTES)
-    # every omega^2 class's trial periods
-    orbital_phase_bytes = layout.omega.size * n_sfts * FLOAT32_BYTES
+    # the plan's first FFT frequency, kernel weights and factor per (omega^2 class,
+    # period, harmonic)
+    plan_bytes = harmonics_plan.nu_idxs.size * (
+        INT32_BYTES + KERNEL_WIDTH * FLOAT32_BYTES + COMPLEX64_BYTES
+    )
     n_padded_window_bins = layout.bin_offsets.shape[0] + layout.n_pad
     n_doppler_refs = int(layout.doppler_references.size)
     n_transformed_bins = layout.n_transformed_bins
     n_batch_depths = layout.n_batch_depths
-    # the most harmonics any period batch transforms and matches
-    n_batch_harmonics = max(batch.n_harmonics for batch in layout.template_batches)
+    # the highest harmonic any period batch transforms and matches
+    max_batch_j_max = max(batch.j_max for batch in layout.template_batches)
     n_groups, n_members = layout.group_f0_idxs.shape
     n_matched_groups = min(n_groups, max(f0_batch_size // n_members, 1))
     n_matched_f0_points = n_matched_groups * n_members
@@ -131,34 +168,58 @@ def search_memory_gb(
     doppler_correction_bytes = (
         sky_batch_size * n_sfts * n_band_bins * FLOAT32_BYTES + 3 * stack_bytes
     )
-    # the float32 cosine and sine bases at every sky point, the batch's harmonics
-    # twice, the shifted templates and the data windows of the groups matched at once,
-    # and the match's overlaps and S(phi_b)
+    # the modulation spectrum of the batch of sky points, at every reference
+    spectrum_bytes = (
+        sky_batch_size
+        * n_doppler_refs
+        * harmonics_plan.n_nu
+        * n_transformed_bins
+        * COMPLEX64_BYTES
+    )
+    # building the spectrum: one reference's time grid per sky point, the grid
+    # corrected and its FFT, and the weighted rows of every kernel cell
+    spectrum_building_bytes = (
+        stack_bytes
+        + spectrum_bytes
+        + 3
+        * sky_batch_size
+        * harmonics_plan.n_fft
+        * n_transformed_bins
+        * FLOAT32_BYTES
+        + KERNEL_WIDTH
+        * sky_batch_size
+        * n_sfts
+        * n_transformed_bins
+        * FLOAT32_BYTES
+    )
+    # the batch's harmonics twice, the shifted templates and the data windows of the
+    # groups matched at once, and the match's overlaps and S(phi_b)
     per_period_bytes = (
-        2 * sky_batch_size * n_batch_harmonics * n_sfts * FLOAT32_BYTES
-        + 2
+        2
         * sky_batch_size
         * n_doppler_refs
-        * n_batch_harmonics
+        * max_batch_j_max
         * n_transformed_bins
         * COMPLEX64_BYTES
         + n_matched_groups
         * n_batch_depths
-        * n_batch_harmonics
+        * max_batch_j_max
         * n_padded_window_bins
         * COMPLEX64_BYTES
-        + n_matched_f0_points * n_batch_harmonics * n_padded_window_bins * COMPLEX64_BYTES
+        + n_matched_f0_points * max_batch_j_max * n_padded_window_bins * COMPLEX64_BYTES
         + n_matched_f0_points
         * n_batch_depths
-        * n_batch_harmonics
+        * max_batch_j_max
         * COMPLEX64_BYTES
         + n_matched_f0_points
         * n_batch_depths
         * layout.n_phi
         * FLOAT32_BYTES
     )
-    # transforming: the stack twice, and a full run of periods
-    transform_bytes = 2 * stack_bytes + layout.period_batch_size * per_period_bytes
+    # reading and matching: the stack twice, the spectrum, and a full run of periods
+    transform_bytes = (
+        2 * stack_bytes + spectrum_bytes + layout.period_batch_size * per_period_bytes
+    )
     # one template per (bin fraction, depth class, depth)
     n_templates = (
         layout.f0_bin_fractions.size
@@ -178,12 +239,14 @@ def search_memory_gb(
     unplaced_template_bytes = (
         n_templates * layout.j_max * layout.bin_offsets.shape[0] * COMPLEX64_BYTES
     )
-    return (
-        loaded_bytes
-        + template_bytes
-        + orbital_phase_bytes
-        + max(3 * unplaced_template_bytes, doppler_correction_bytes, transform_bytes)
-    ) / GB
+    peak_stage_bytes = max(
+        3 * unplaced_template_bytes,
+        doppler_correction_bytes,
+        spectrum_building_bytes,
+        transform_bytes,
+    )
+    memory_gb = (loaded_bytes + template_bytes + plan_bytes + peak_stage_bytes) / GB
+    return memory_gb
 
 
 def search_hours(
@@ -192,6 +255,7 @@ def search_hours(
     n_band_bins: int,
     n_sfts: int,
     rates: dict[str, float],
+    harmonics_plan: DataHarmonicsPlan,
 ) -> float:
     """Hours a search over a band takes.
 
@@ -200,6 +264,7 @@ def search_hours(
         n_band_bins: Number of bins of the band.
         n_sfts: Number of SFTs over every detector.
         rates: The `rates` of a jpec time-search result.
+        harmonics_plan: The search's data harmonics plan.
 
     Returns:
         Hours.
@@ -209,18 +274,26 @@ def search_hours(
     doppler_seconds = (
         n_doppler_refs * n_sfts * n_band_bins * rates["doppler_correction"]
     )
+    # once per sky point, at every reference: the SFTs spread and the time grid
+    # transformed, per bin
+    spectrum_seconds = (
+        n_doppler_refs
+        * (n_sfts + harmonics_plan.n_fft)
+        * layout.n_transformed_bins
+        * rates["modulation_spectrum"]
+    )
     # every batch is a full run of its omega^2 class's periods, at its own harmonics
-    n_batch_harmonics = sum(batch.n_harmonics for batch in layout.template_batches)
+    summed_batch_j_max = sum(batch.j_max for batch in layout.template_batches)
     n_batch_templates = (
         layout.period_batch_size
         * layout.window_start_idxs.size
         * layout.n_batch_depths
     )
-    # the transform per period and harmonic, at one sky point and every reference
+    # the harmonics read off the spectrum per harmonic, at one sky point and every
+    # reference
     transform_seconds = (
         layout.period_batch_size
         * n_doppler_refs
-        * n_sfts
         * layout.n_transformed_bins
         * rates["data_harmonics"]
     )
@@ -234,7 +307,8 @@ def search_hours(
     phase_seconds = n_batch_templates * layout.n_phi * rates["phase_maximum"]
     seconds_per_sky_point = float(
         doppler_seconds
-        + n_batch_harmonics * (transform_seconds + overlap_seconds)
+        + spectrum_seconds
+        + summed_batch_j_max * (transform_seconds + overlap_seconds)
         + len(layout.template_batches) * phase_seconds
     )
     return layout.bank.alpha.size * seconds_per_sky_point / 3600.0
@@ -309,17 +383,23 @@ def run(args: argparse.Namespace) -> None:
                 window=window,
                 search_loop_config=search_loop_config,
             )
+            harmonics_plan = layout_harmonics_plan(layout, observation)
             memory_gb = search_memory_gb(
                 layout,
                 n_band_bins=n_band_bins,
                 n_sfts=n_sfts,
                 sky_batch_size=search_loop_config.sky_batch_size,
                 f0_batch_size=search_loop_config.f0_batch_size,
+                harmonics_plan=harmonics_plan,
             )
             hours = None
             if rates is not None:
                 hours = search_hours(
-                    layout, n_band_bins=n_band_bins, n_sfts=n_sfts, rates=rates
+                    layout,
+                    n_band_bins=n_band_bins,
+                    n_sfts=n_sfts,
+                    rates=rates,
+                    harmonics_plan=harmonics_plan,
                 )
             job_setups.append(
                 JobSetup(

@@ -29,13 +29,13 @@ class TemplateBatch(NamedTuple):
         period_start_idx: First trial period of the batch.
         period_stop_idx: One past its last.
         modulation_depth_start_idx: First modulation depth of the window.
-        n_harmonics: Number of harmonics the batch is transformed and matched with.
+        j_max: Highest harmonic the batch is transformed and matched with.
     """
 
     period_start_idx: int
     period_stop_idx: int
     modulation_depth_start_idx: int
-    n_harmonics: int
+    j_max: int
 
 
 class BankLayout(NamedTuple):
@@ -158,7 +158,7 @@ class BankLayout(NamedTuple):
 def split_periods(
     ap_in_range: Bool[np.ndarray, "n_period n_depth"],
     ap_block_idxs: Int[np.ndarray, " n_period"],
-    n_harmonics_per_depth: Int[np.ndarray, " n_depth"],
+    depth_j_max: Int[np.ndarray, " n_depth"],
     batch_size: int,
 ) -> tuple[list[TemplateBatch], int]:
     """Periods of one ap block, `batch_size` at a time, with the depths each matches.
@@ -166,8 +166,7 @@ def split_periods(
     Args:
         ap_in_range: Whether each (period, modulation depth) lies in its ap block.
         ap_block_idxs: The ap block each period belongs to, ap block after ap block.
-        n_harmonics_per_depth: Number of harmonics each modulation depth's templates
-            need.
+        depth_j_max: Highest harmonic each modulation depth's templates need.
         batch_size: Number of trial periods per transform call.
 
     Returns:
@@ -191,13 +190,13 @@ def split_periods(
             if depth_idxs.size == 0:
                 continue
             start_idx, stop_idx = int(depth_idxs[0]), int(depth_idxs[-1]) + 1
-            n_harmonics = int(n_harmonics_per_depth[depth_idxs].max())
+            j_max = int(depth_j_max[depth_idxs].max())
             template_batches.append(
                 TemplateBatch(
                     period_start_idx=period_start_idx,
                     period_stop_idx=period_stop_idx,
                     modulation_depth_start_idx=start_idx,
-                    n_harmonics=n_harmonics,
+                    j_max=j_max,
                 )
             )
             n_batch_depths = max(
@@ -464,14 +463,14 @@ def bank_layout(
         bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1))
         * tsft
     )
-    n_kept_harmonics_per_depth = [
+    kept_depth_j_max = [
         math.ceil(round(harmonic_fraction * harmonic_count(float(depth_bins)), 9))
         for depth_bins in deepest_class_depth_bins
     ]
-    n_harmonics_per_depth = np.array(
+    depth_j_max = np.array(
         [
-            min(HARMONIC_COUNT_STEP * math.ceil(n_kept / HARMONIC_COUNT_STEP), j_max)
-            for n_kept in n_kept_harmonics_per_depth
+            min(HARMONIC_COUNT_STEP * math.ceil(kept / HARMONIC_COUNT_STEP), j_max)
+            for kept in kept_depth_j_max
         ]
     )
     # in range at any omega^2 class and any depth class, which each period takes
@@ -486,11 +485,11 @@ def bank_layout(
     template_batches, n_batch_depths = split_periods(
         ap_in_range=ap_in_range,
         ap_block_idxs=bank.ap_block_idxs,
-        n_harmonics_per_depth=n_harmonics_per_depth,
+        depth_j_max=depth_j_max,
         batch_size=period_batch_size,
     )
-    # the most harmonics any batch matches
-    n_harmonics = max(batch.n_harmonics for batch in template_batches)
+    # the highest harmonic any batch matches
+    max_batch_j_max = max(batch.j_max for batch in template_batches)
     templates = np.asarray(
         template_harmonics(
             jnp.asarray(bin_offsets),
@@ -499,7 +498,7 @@ def bank_layout(
             j_max=j_max,
             window=bank.window,
         )
-    )[:n_harmonics]
+    )[:max_batch_j_max]
     n_phi = phase_count(
         (np.abs(templates) ** 2).sum(axis=1),
         phase_mismatch=phase_mismatch,

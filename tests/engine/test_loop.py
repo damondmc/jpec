@@ -183,15 +183,16 @@ def top_template_list(band_search: BandSearch, sky_idxs=(0,)):
 def batch_data_harmonics(search_data, band_search, sky_idx, template_batch):
     """`F[j, k]` of a template batch at one sky point, as the loop transforms it."""
     bank = band_search.layout.bank
-    return band_search.transform(
+    spectrum = band_search.modulation_spectrum(
         band_search.doppler_correct(sky_idx)[None],
         solar_roemer_delay(
             search_data.position,
             alpha=jnp.asarray(bank.alpha[[sky_idx]]),
             delta=jnp.asarray(bank.delta[[sky_idx]]),
         ),
-        int(bank.omega2_class[sky_idx]),
-        template_batch,
+    )
+    return band_search.transform(
+        spectrum, int(bank.omega2_class[sky_idx]), template_batch
     )[0]
 
 
@@ -283,7 +284,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
                         )
                     template = templates[fraction_idx, depth_class][
                         template_batch.modulation_depth_start_idx + depth_offset,
-                        : template_batch.n_harmonics,
+                        : template_batch.j_max,
                     ]
                     placed_template = np.zeros(
                         (template.shape[0], n_padded_bins), template.dtype
@@ -367,13 +368,13 @@ def test_harmonics_per_batch_leave_the_statistic_unchanged(small_search):
     _, band_search = small_search
     layout = band_search.layout
     assert any(
-        batch.n_harmonics < layout.j_max for batch in layout.template_batches
+        batch.j_max < layout.j_max for batch in layout.template_batches
     ), "every batch needs j_max, so there is nothing to cut"
 
     full_search = copy.copy(band_search)
     full_search.layout = layout._replace(
         template_batches=[
-            batch._replace(n_harmonics=layout.j_max)
+            batch._replace(j_max=layout.j_max)
             for batch in layout.template_batches
         ]
     )

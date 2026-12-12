@@ -162,7 +162,7 @@ def matched_filter_grid(
         The maximum of `S` over the orbital phase and the phase index it sits at,
             per f0 point.
     """
-    n_periods, n_harmonics = data_harmonics.shape[1], data_harmonics.shape[2]
+    n_periods, j_max = data_harmonics.shape[1], data_harmonics.shape[2]
     n_f0_bin_fractions = norms_squared.shape[0]
     n_padded_bins = placed_harmonics.shape[-1]
     depth_idxs = modulation_depth_start_idx + jnp.arange(n_batch_depths)
@@ -173,7 +173,7 @@ def matched_filter_grid(
         return jax.lax.dynamic_slice(
             data_harmonics[reference_idx],
             (0, 0, window_start_idx),
-            (n_periods, n_harmonics, n_padded_bins),
+            (n_periods, j_max, n_padded_bins),
         )
 
     def placed_template(
@@ -184,7 +184,7 @@ def matched_filter_grid(
         return jax.lax.dynamic_slice(
             placed_harmonics,
             jnp.stack([placed_idx, depth_class, depth_idx, 0, 0]),
-            (1, 1, 1, n_harmonics, n_padded_bins),
+            (1, 1, 1, j_max, n_padded_bins),
         )[0, 0, 0]
 
     # the inner vmap runs over the modulation depths, the outer over the periods
@@ -214,7 +214,7 @@ def matched_filter_grid(
                 placed_idxs % n_f0_bin_fractions,
                 depth_classes[:, None],
                 depth_idxs[None, :],
-                n_harmonics - 1,
+                j_max - 1,
             ]
         )
         # c[j] = sum_k conj(tau[j, k]) F[j, k] / ||tau|| at every (member, period,

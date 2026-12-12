@@ -1,15 +1,10 @@
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from signals import CASES
+from signals import CASES, data_harmonics_at
 
 from jpec.constant import ARC_PAD_BINS
-from jpec.stat.matched_filter import (
-    data_harmonics,
-    harmonic_overlap,
-    orbital_phase_mod_2pi,
-    statistic_over_phase,
-)
+from jpec.stat.matched_filter import harmonic_overlap, statistic_over_phase
 from jpec.stat.null import (
     detection_threshold,
     false_alarm_probability,
@@ -43,15 +38,17 @@ def background():
         j_max=j_max,
         window=case.window,
     )
-    times = jnp.arange(N_SFTS) * (parameters.period / n_phi)
-    sft_orbital_phase = jnp.asarray(orbital_phase_mod_2pi(times, parameters.omega))
+    times = np.arange(N_SFTS) * (parameters.period / n_phi)
+    delays = np.zeros(N_SFTS)
 
     rng = np.random.default_rng(3)
     peaks, values = np.empty(TRIALS), []
     for i in range(TRIALS):
         # floor-normalized power under noise: scaled chi2_2 with unit mean and variance
         sft_power = jnp.asarray(rng.exponential(1.0, size=(N_SFTS, offsets.size)))
-        noise_data_harmonics = data_harmonics(sft_power, sft_orbital_phase, j_max=j_max)
+        noise_data_harmonics = data_harmonics_at(
+            sft_power, times, omega=parameters.omega, delays=delays, j_max=j_max
+        )
         statistic = statistic_over_phase(
             harmonic_overlap(
                 data_harmonics=noise_data_harmonics,

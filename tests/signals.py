@@ -9,7 +9,11 @@ import numpy as np
 from jpec.constant import ARC_PAD_BINS, DAY
 from jpec.detector.doppler import doppler_corrected_power, solar_roemer_delay
 from jpec.params import Parameters
-from jpec.stat.matched_filter import data_harmonics, orbital_phase_mod_2pi
+from jpec.stat.data_harmonics import (
+    data_harmonics,
+    data_harmonics_plan,
+    modulation_spectrum,
+)
 from jpec.waveform.harmonics import (
     harmonic_count,
     template_harmonics,
@@ -101,6 +105,43 @@ def harmonic_transform(plane):
     return jnp.fft.rfft(plane, axis=0) / plane.shape[0]
 
 
+def direct_data_harmonics(power, barycenter_times, omega, j_max):
+    """Reference `F[j, k]` of each period, the direct sum over the SFTs in float64."""
+    harmonics = np.arange(1, j_max + 1)
+    phase = np.mod(
+        np.asarray(omega)[:, None] * np.asarray(barycenter_times)[None, :], 2.0 * np.pi
+    )
+    basis = np.exp(-1j * harmonics[None, :, None] * phase[:, None, :])
+    power = np.asarray(power, dtype=np.float64)
+    exact = basis @ power / power.shape[0]
+    return exact
+
+
+def data_harmonics_at(power, times, *, omega, delays, j_max):
+    """`F[j, k]` at one period, through the modulation spectrum as the search does."""
+    delays = np.asarray(delays, dtype=np.float64)
+    plan = data_harmonics_plan(
+        times=np.asarray(times),
+        omega=np.array([[float(omega)]]),
+        j_max=j_max,
+        max_delay=float(np.abs(delays).max()),
+    )
+    spectrum = modulation_spectrum(
+        jnp.asarray(power),
+        jnp.asarray(delays),
+        plan.grid_idxs,
+        plan.grid_fractions,
+        plan.grid_correction,
+        time_step=plan.time_step,
+        n_fft=plan.n_fft,
+        n_nu=plan.n_nu,
+    )
+    harmonics = data_harmonics(
+        spectrum, plan.nu_idxs[0], plan.nu_weights[0], plan.factors[0]
+    )[0]
+    return harmonics
+
+
 def search_data_harmonics(
     sft, point, *, floor, velocity, times, half_width_bins, j_max
 ):
@@ -127,10 +168,11 @@ def search_data_harmonics(
         alpha=jnp.array([float(point.alpha)]),
         delta=jnp.array([float(point.delta)]),
     )[0]
-    sft_orbital_phase = jnp.asarray(
-        orbital_phase_mod_2pi(np.asarray(times) + np.asarray(delay), point.omega)
+    window_data_harmonics = data_harmonics_at(
+        sft_power[:, kept_bin_idxs],
+        times,
+        omega=point.omega,
+        delays=delay,
+        j_max=j_max,
     )
-    return (
-        data_harmonics(sft_power[:, kept_bin_idxs], sft_orbital_phase, j_max=j_max),
-        bin_offsets[kept_bin_idxs],
-    )
+    return window_data_harmonics, bin_offsets[kept_bin_idxs]
