@@ -189,15 +189,21 @@ def doppler_corrected_mean_power(
     for detector_mean_power, detector_velocity in zip(
         mean_power, velocity_per_detector, strict=True
     ):
-        band_bin_idxs = jnp.arange(detector_mean_power.shape[0])
+        n_band_bins = detector_mean_power.shape[0]
         bin_idxs = start_idx + jnp.arange(n_bins)
         v_dot_n = line_of_sight_velocity(detector_velocity, alpha=alpha, delta=delta)[0]
         shift = doppler_reference * v_dot_n * tsft
-        # fractional bins of the detector-frame spectrum each corrected bin reads
-        shifted_bins = bin_idxs[None, :] + shift[:, None]
-        planes.append(
-            jnp.interp(
-                shifted_bins.ravel(), band_bin_idxs, detector_mean_power
-            ).reshape(shifted_bins.shape)
+        # fractional bins of the detector-frame spectrum each corrected bin reads,
+        # held at the band's first and last bin
+        shifted_bins = jnp.clip(
+            bin_idxs[None, :] + shift[:, None], 0, n_band_bins - 1
         )
-    return jnp.concatenate(planes)
+        # linear interpolation between the two band bins around each read
+        low_idxs = jnp.clip(
+            jnp.floor(shifted_bins).astype(jnp.int32), 0, n_band_bins - 2
+        )
+        low_power = detector_mean_power[low_idxs]
+        high_power = detector_mean_power[low_idxs + 1]
+        planes.append(low_power + (shifted_bins - low_idxs) * (high_power - low_power))
+    expected = jnp.concatenate(planes)
+    return expected
