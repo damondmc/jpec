@@ -15,6 +15,8 @@ import jax.numpy as jnp
 import numpy as np
 from jaxtyping import Array, Complex, Float, Int
 
+from jpec.constant import R_MAX
+
 # cells of the time grid each SFT is spread over, and FFT frequencies each modulation
 # frequency is read from
 KERNEL_WIDTH = 6
@@ -93,7 +95,6 @@ def data_harmonics_plan(
     omega: Float[np.ndarray, "n_class n_period"],
     *,
     j_max: int,
-    max_delay: float,
 ) -> DataHarmonicsPlan:
     """Lay out the time grid and the reading of every (period, harmonic).
 
@@ -102,7 +103,6 @@ def data_harmonics_plan(
         omega: Orbital angular frequency of each trial period, per omega^2 class
             [rad/s].
         j_max: Highest harmonic read.
-        max_delay: Largest Roemer delay of any sky position, either sign [s].
 
     Returns:
         The plan.
@@ -115,7 +115,8 @@ def data_harmonics_plan(
     # a cell short enough for the highest modulation frequency read
     time_step = 1.0 / (2.0 * OVERSAMPLING * nu.max())
     time_centre = 0.5 * (times.min() + times.max())
-    half_span = 0.5 * (times.max() - times.min()) + max_delay
+    # the grid covers every SFT midpoint moved by any sky position's Roemer delay
+    half_span = 0.5 * (times.max() - times.min()) + R_MAX
     n_half_cells = int(np.ceil(half_span / time_step + 0.5 * KERNEL_WIDTH)) + 1
     # the lowest modulation frequency sits half a kernel above zero frequency
     n_lowest_nu_cells = 0.5 * KERNEL_WIDTH / (nu.min() * time_step)

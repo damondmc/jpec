@@ -111,7 +111,7 @@ class ObservedSignal:
     def relative_without_phi_b(self, g: np.ndarray) -> np.ndarray:
         """The 5x5 metric per (d lambda / lambda)^2, angles in rad, phi_b maximized."""
         scale = self.scale[WITHOUT_PHI_B_IDXS]
-        return np.asarray(project_out(jnp.asarray(g))) * np.outer(scale, scale)
+        return project_out(g) * np.outer(scale, scale)
 
 
 _cache: dict[tuple[str, float], ObservedSignal] = {}

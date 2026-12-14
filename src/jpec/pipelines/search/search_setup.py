@@ -103,16 +103,11 @@ def layout_harmonics_plan(
     Returns:
         The plan, as `BandSearch` builds it.
     """
-    # no sky position's Roemer delay exceeds the detector's distance from the
-    # barycenter [light-s]
-    detector_distances = np.linalg.norm(observation.position, axis=1)
-    max_delay = float(detector_distances.max())
     batch_j_max = [batch.j_max for batch in layout.template_batches]
     plan = data_harmonics_plan(
         times=observation.times,
         omega=layout.omega,
         j_max=max(batch_j_max),
-        max_delay=max_delay,
     )
     return plan
 
@@ -157,11 +152,7 @@ def search_memory_gb(
     n_matched_f0_points = n_matched_groups * n_members
     # the batch of sky points' transformed bins, at every reference
     stack_bytes = (
-        sky_batch_size
-        * n_doppler_refs
-        * n_sfts
-        * n_transformed_bins
-        * FLOAT32_BYTES
+        sky_batch_size * n_doppler_refs * n_sfts * n_transformed_bins * FLOAT32_BYTES
     )
     # building the stack: one reference's whole corrected band in flight per sky
     # point, and the transformed bins as returned, expanded and stacked
@@ -181,16 +172,8 @@ def search_memory_gb(
     spectrum_building_bytes = (
         stack_bytes
         + spectrum_bytes
-        + 3
-        * sky_batch_size
-        * harmonics_plan.n_fft
-        * n_transformed_bins
-        * FLOAT32_BYTES
-        + KERNEL_WIDTH
-        * sky_batch_size
-        * n_sfts
-        * n_transformed_bins
-        * FLOAT32_BYTES
+        + 3 * sky_batch_size * harmonics_plan.n_fft * n_transformed_bins * FLOAT32_BYTES
+        + KERNEL_WIDTH * sky_batch_size * n_sfts * n_transformed_bins * FLOAT32_BYTES
     )
     # the batch's harmonics twice, the shifted templates and the data windows of the
     # groups matched at once, and the match's overlaps and S(phi_b)
@@ -207,14 +190,8 @@ def search_memory_gb(
         * n_padded_window_bins
         * COMPLEX64_BYTES
         + n_matched_f0_points * max_batch_j_max * n_padded_window_bins * COMPLEX64_BYTES
-        + n_matched_f0_points
-        * n_batch_depths
-        * max_batch_j_max
-        * COMPLEX64_BYTES
-        + n_matched_f0_points
-        * n_batch_depths
-        * layout.n_phi
-        * FLOAT32_BYTES
+        + n_matched_f0_points * n_batch_depths * max_batch_j_max * COMPLEX64_BYTES
+        + n_matched_f0_points * n_batch_depths * layout.n_phi * FLOAT32_BYTES
     )
     # reading and matching: the stack twice, the spectrum, and a full run of periods
     transform_bytes = (
@@ -285,9 +262,7 @@ def search_hours(
     # every batch is a full run of its omega^2 class's periods, at its own harmonics
     summed_batch_j_max = sum(batch.j_max for batch in layout.template_batches)
     n_batch_templates = (
-        layout.period_batch_size
-        * layout.window_start_idxs.size
-        * layout.n_batch_depths
+        layout.period_batch_size * layout.window_start_idxs.size * layout.n_batch_depths
     )
     # the harmonics read off the spectrum per harmonic, at one sky point and every
     # reference

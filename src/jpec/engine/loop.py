@@ -48,9 +48,7 @@ def padded_windows(
         The windows, stacked.
     """
     n_rows, n_cols = values.shape
-    padded = np.full(
-        (n_rows + window_size - 1, n_cols), fill_value, dtype=values.dtype
-    )
+    padded = np.full((n_rows + window_size - 1, n_cols), fill_value, dtype=values.dtype)
     padded[:n_rows] = values
     windows = []
     for start_idx in start_idxs:
@@ -92,9 +90,7 @@ class SkyShifts(NamedTuple):
         ap_in_range: Whether each (period, modulation depth) has ap in its ap block.
     """
 
-    whole_bin_shifts: Int[
-        Array, "n_batch n_batch_period n_batch_depth"
-    ]
+    whole_bin_shifts: Int[Array, "n_batch n_batch_period n_batch_depth"]
     f0_bin_fraction_shifts: Int[Array, "n_batch n_batch_period n_batch_depth"]
     depth_classes: Int[Array, "n_batch n_batch_period"]
     ap_in_range: Bool[Array, "n_batch n_batch_period n_batch_depth"]
@@ -179,16 +175,11 @@ class BandSearch:
             templates, n_pad=layout.n_pad
         )
         self.template_norms_squared = template_norms_squared(templates)
-        # no sky position's Roemer delay exceeds the detector's distance from the
-        # barycenter [light-s]
-        detector_distances = np.linalg.norm(np.asarray(search_data.position), axis=1)
-        max_delay = float(detector_distances.max())
         batch_j_max = [batch.j_max for batch in layout.template_batches]
         self.harmonics_plan = data_harmonics_plan(
             times=search_data.times,
             omega=layout.omega,
             j_max=max(batch_j_max),
-            max_delay=max_delay,
         )
         self.f0_doppler_references = np.asarray(layout.doppler_references)[
             np.asarray(layout.doppler_reference_idxs)
@@ -289,9 +280,7 @@ class BandSearch:
 
     def modulation_spectrum(
         self,
-        weighted_excess_power: Float[
-            Array, "n_sky n_ref n_sft n_transformed_bin"
-        ],
+        weighted_excess_power: Float[Array, "n_sky n_ref n_sft n_transformed_bin"],
         solar_roemer_delays: Float[Array, "n_sky n_sft"],
     ) -> Complex[Array, "n_sky n_ref n_nu n_transformed_bin"]:
         """Transform a sky batch along time, for every trial period at once.
@@ -321,9 +310,7 @@ class BandSearch:
         spectrum: Complex[Array, "n_sky n_ref n_nu n_transformed_bin"],
         omega2_class: int,
         template_batch: TemplateBatch,
-    ) -> Complex[
-        Array, "n_sky n_ref n_batch_period n_harmonic n_transformed_bin"
-    ]:
+    ) -> Complex[Array, "n_sky n_ref n_batch_period n_harmonic n_transformed_bin"]:
         """Read one template batch's data harmonics from a sky batch's spectrum.
 
         Args:
