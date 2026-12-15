@@ -569,19 +569,22 @@ def bank_layout(
         depth_j_max=depth_j_max,
         batch_size=period_batch_size,
     )
-    # the highest harmonic any batch matches
     max_batch_j_max = max(batch.j_max for batch in template_batches)
-    templates = np.asarray(
+    # for n_phi: the deepest template, up to the highest harmonic any batch matches
+    _template = np.asarray(
         template_harmonics(
             jnp.asarray(bin_offsets),
             modulation_depth_bins=deepest_depth_bins,
             n_theta=n_theta,
-            j_max=j_max,
+            j_max=max_batch_j_max,
             window=bank.window,
+            j_kept=harmonic_count(
+                deepest_depth_bins, harmonic_fraction=harmonic_fraction
+            ),
         )
-    )[:max_batch_j_max]
+    )
     n_phi = phase_count(
-        (np.abs(templates) ** 2).sum(axis=1),
+        (np.abs(_template) ** 2).sum(axis=1),
         phase_mismatch=phase_mismatch,
     )
     # each omega^2 class's periods, padded so the last few periods can be passed with
