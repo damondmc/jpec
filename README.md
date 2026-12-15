@@ -56,7 +56,7 @@ is subtracted, and each SFT is weighted by its antenna response and noise level.
 $$
 F_{jk} = \big\langle p_k(t_n)\, e^{-i j x_n} \big\rangle_n,
 \qquad x_n = \Omega\,(t_n + R_n),
-\qquad 1 \le j \le j_{\max} = \lceil 2\pi\,\Delta k \rceil,
+\qquad 1 \le j \le j_{\max} = \lceil 2\pi\,\Delta k \rceil + 1,
 $$
 
 with $x_n$ the orbital phase of SFT $n$ in barycenter time and $R_n$ the Solar System

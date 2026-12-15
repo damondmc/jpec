@@ -17,7 +17,7 @@ def harmonic_count(
 ) -> int:
     """The highest orbital harmonic a template keeps.
 
-        j_kept = ceil(harmonic_fraction * j_max),   j_max = ceil(2 pi depth)
+        j_kept = ceil(harmonic_fraction * j_max),   j_max = ceil(2 pi depth) + 1
 
     with `j_max` the highest harmonic that carries signal.
 
@@ -28,7 +28,7 @@ def harmonic_count(
     Returns:
         Highest harmonic kept, at least 1.
     """
-    j_max = max(math.ceil(2.0 * math.pi * modulation_depth_bins), 1)
+    j_max = math.ceil(2.0 * math.pi * modulation_depth_bins) + 1
     j_kept = math.ceil(round(harmonic_fraction * j_max, 9))
     return j_kept
 
