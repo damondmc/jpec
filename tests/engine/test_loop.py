@@ -15,9 +15,9 @@ from jpec.engine.data import SearchData
 from jpec.engine.layout import freq_band_edges
 from jpec.engine.loop import BandSearch
 from jpec.engine.match import (
-    matched_filter_grid,
+    match_templates,
     template_harmonics_at_depths,
-    top_k_templates,
+    top_templates,
 )
 from jpec.noise.floor import noise_floor
 from jpec.noise.gaussian import gaussian_noise_sft
@@ -48,7 +48,7 @@ N_F0_POINTS = 9
 N_PHI = 16
 
 
-def test_top_k_templates_is_the_sorted_ap_in_range_grid():
+def test_top_templates_is_the_sorted_ap_in_range_grid():
     """The device-side cut keeps in-range, searched templates a host sort would."""
     keys = jax.random.split(jax.random.key(0), 4)
     grid_shape = (N_F0_POINTS, N_PERIODS, N_MATCHED_MODULATION_DEPTHS)
@@ -61,7 +61,7 @@ def test_top_k_templates_is_the_sorted_ap_in_range_grid():
     n_top = 10
     # one toplist over every f0 point
     all_f0_idxs = jnp.arange(N_F0_POINTS)[None]
-    top_max_statistic, flat_idxs, top_phase_idxs = top_k_templates(
+    top_max_statistic, flat_idxs, top_phase_idxs = top_templates(
         max_statistic=max_statistic,
         phase_idxs=phase_idxs,
         ap_in_range=ap_in_range,
@@ -226,7 +226,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
             band_search, search_data, sky_idx, template_batch
         )
         sky_shifts = band_search.layout.sky_shifts(sky_idx)
-        max_statistic, phase_idxs = matched_filter_grid(
+        max_statistic, phase_idxs = match_templates(
             data_harmonics=data_harmonics,
             placed_harmonics=band_search.placed_template_harmonics,
             window_start_idxs=layout.window_start_idxs,

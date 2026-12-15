@@ -149,7 +149,7 @@ def search_templates(
     jax.jit,
     static_argnames=("n_f0_bin_fractions", "n_batch_depths", "n_phi", "f0_batch_size"),
 )
-def matched_filter_grid(
+def match_templates(
     data_harmonics: Complex[Array, "n_ref n_batch_period n_harmonic n_transformed_bin"],
     placed_harmonics: Complex[
         Array, "n_placement n_class n_depth n_harmonic n_padded_freq"
@@ -311,7 +311,7 @@ def f0_idxs_per_toplist(
 
 
 @partial(jax.jit, static_argnames="n_top")
-def top_k_templates(
+def top_templates(
     max_statistic: Float[Array, "n_f0 n_batch_period n_batch_depth"],
     phase_idxs: Int[Array, "n_f0 n_batch_period n_batch_depth"],
     ap_in_range: Bool[Array, "n_batch_period n_batch_depth"],

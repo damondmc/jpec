@@ -296,7 +296,7 @@ def test_a_template_batch_reads_its_class_periods_and_harmonics(
             spectrum=sky_batch["spectrum"],
             nu_idxs=grid.nu_idxs,
             nu_weights=grid.nu_weights,
-            factors=grid.factors,
+            nu_correction=grid.nu_correction,
             omega2_class=omega2_class,
             period_start_idx=period_start_idx,
             period_batch_size=PERIOD_BATCH_SIZE,

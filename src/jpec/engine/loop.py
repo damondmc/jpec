@@ -16,9 +16,9 @@ from jpec.engine.doppler_correction import weighted_excess_power_per_reference
 from jpec.engine.layout import SkyShifts, TemplateBatch, bank_layout
 from jpec.engine.match import (
     f0_idxs_per_toplist,
-    matched_filter_grid,
+    match_templates,
     search_templates,
-    top_k_templates,
+    top_templates,
 )
 from jpec.engine.transform import (
     data_harmonics,
@@ -105,7 +105,7 @@ class BandSearch:
         self.modulation_grid = modulation_grid(
             times=times,
             omega=layout.omega,
-            j_max=layout.max_batch_j_max,
+            j_max=layout.batches_j_max,
         )
         self.f0_doppler_references = np.asarray(layout.doppler_references)[
             np.asarray(layout.doppler_reference_idxs)
@@ -214,7 +214,7 @@ class BandSearch:
             spectrum=spectrum,
             nu_idxs=grid.nu_idxs,
             nu_weights=grid.nu_weights,
-            factors=grid.factors,
+            nu_correction=grid.nu_correction,
             omega2_class=omega2_class,
             period_start_idx=template_batch.period_start_idx,
             period_batch_size=self.layout.period_batch_size,
@@ -251,7 +251,7 @@ class BandSearch:
                 templates, and their orbital phase index.
         """
         layout = self.layout
-        max_statistic, phase_idxs = matched_filter_grid(
+        max_statistic, phase_idxs = match_templates(
             data_harmonics=data_harmonics,
             placed_harmonics=self.placed_template_harmonics,
             window_start_idxs=layout.window_start_idxs,
@@ -269,7 +269,7 @@ class BandSearch:
             n_phi=layout.n_phi,
             f0_batch_size=self.config.f0_batch_size,
         )
-        return top_k_templates(
+        return top_templates(
             max_statistic=max_statistic,
             phase_idxs=phase_idxs,
             ap_in_range=sky_shifts.ap_in_range[batch_idx] & period_depth_mask,

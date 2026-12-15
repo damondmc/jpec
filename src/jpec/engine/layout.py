@@ -184,7 +184,7 @@ class BankLayout(NamedTuple):
         return batch_windows
 
     @property
-    def max_batch_j_max(self) -> int:
+    def batches_j_max(self) -> int:
         """Highest harmonic any template batch is read and matched with."""
         batch_j_max = [batch.j_max for batch in self.template_batches]
         highest_j_max = max(batch_j_max)
@@ -569,14 +569,14 @@ def bank_layout(
         depth_j_max=depth_j_max,
         batch_size=period_batch_size,
     )
-    max_batch_j_max = max(batch.j_max for batch in template_batches)
+    batches_j_max = max(batch.j_max for batch in template_batches)
     # for n_phi: the deepest template, up to the highest harmonic any batch matches
     _template = np.asarray(
         template_harmonics(
             jnp.asarray(bin_offsets),
             modulation_depth_bins=deepest_depth_bins,
             n_theta=n_theta,
-            j_max=max_batch_j_max,
+            j_max=batches_j_max,
             window=bank.window,
             j_kept=harmonic_count(
                 deepest_depth_bins, harmonic_fraction=harmonic_fraction

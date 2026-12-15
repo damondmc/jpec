@@ -119,7 +119,7 @@ def search_memory_gb(
     n_doppler_refs = int(layout.doppler_references.size)
     n_transformed_bins = layout.n_transformed_bins
     n_batch_depths = layout.n_batch_depths
-    max_batch_j_max = layout.max_batch_j_max
+    batches_j_max = layout.batches_j_max
     n_groups, n_members = layout.group_f0_idxs.shape
     n_matched_groups = min(n_groups, max(f0_batch_size // n_members, 1))
     n_matched_f0_points = n_matched_groups * n_members
@@ -155,16 +155,16 @@ def search_memory_gb(
         2
         * sky_batch_size
         * n_doppler_refs
-        * max_batch_j_max
+        * batches_j_max
         * n_transformed_bins
         * COMPLEX64_BYTES
         + n_matched_groups
         * n_batch_depths
-        * max_batch_j_max
+        * batches_j_max
         * n_padded_window_bins
         * COMPLEX64_BYTES
-        + n_matched_f0_points * max_batch_j_max * n_padded_window_bins * COMPLEX64_BYTES
-        + n_matched_f0_points * n_batch_depths * max_batch_j_max * COMPLEX64_BYTES
+        + n_matched_f0_points * batches_j_max * n_padded_window_bins * COMPLEX64_BYTES
+        + n_matched_f0_points * n_batch_depths * batches_j_max * COMPLEX64_BYTES
         + n_matched_f0_points * n_batch_depths * layout.n_phi * FLOAT32_BYTES
     )
     # reading and matching: the stack twice, the spectrum, and a full run of periods
@@ -334,7 +334,7 @@ def run(args: argparse.Namespace) -> None:
             grid = modulation_grid(
                 times=observation.times,
                 omega=layout.omega,
-                j_max=layout.max_batch_j_max,
+                j_max=layout.batches_j_max,
             )
             memory_gb = search_memory_gb(
                 layout,

@@ -156,7 +156,7 @@ def data_harmonics_at(power, times, *, omega, delays, j_max):
         spectrum=spectrum,
         nu_idxs=grid.nu_idxs,
         nu_weights=grid.nu_weights,
-        factors=grid.factors,
+        nu_correction=grid.nu_correction,
         omega2_class=0,
         period_start_idx=0,
         period_batch_size=1,

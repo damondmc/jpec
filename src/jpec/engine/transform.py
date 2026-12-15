@@ -41,7 +41,7 @@ class ModulationGrid(NamedTuple):
         grid_correction: Factor on each cell of the grid before the FFT.
         nu_idxs: First FFT frequency each (period, harmonic) reads, per omega^2 class.
         nu_weights: Kernel weight on each of the frequencies it reads.
-        factors: Factor on each (period, harmonic) after the reading.
+        nu_correction: Factor on each (period, harmonic) after the reading.
     """
 
     time_step: float
@@ -52,7 +52,7 @@ class ModulationGrid(NamedTuple):
     grid_correction: Float[Array, " n_fft"]
     nu_idxs: Int[Array, "n_class n_period n_harmonic"]
     nu_weights: Float[Array, "n_class n_period n_harmonic kernel_width"]
-    factors: Complex[Array, "n_class n_period n_harmonic"]
+    nu_correction: Complex[Array, "n_class n_period n_harmonic"]
 
 
 def kernel(offsets: Float[Array, "..."]) -> Float[Array, "..."]:
@@ -147,7 +147,7 @@ def modulation_grid(
     # the epoch, and the mean over the SFTs
     spread_spectrum = kernel_spectrum(2.0 * np.pi * nu * time_step)
     centre_phase = np.exp(-2j * np.pi * np.mod(nu * time_centre, 1.0))
-    factors = centre_phase / spread_spectrum / times.size
+    nu_correction = centre_phase / spread_spectrum / times.size
 
     grid = ModulationGrid(
         time_step=float(time_step),
@@ -158,7 +158,7 @@ def modulation_grid(
         grid_correction=jnp.asarray(grid_correction),
         nu_idxs=jnp.asarray(nu_idxs),
         nu_weights=nu_weights,
-        factors=jnp.asarray(factors, dtype=jnp.complex64),
+        nu_correction=jnp.asarray(nu_correction, dtype=jnp.complex64),
     )
     return grid
 
@@ -198,18 +198,18 @@ def modulation_spectrum(
         roemer_delays: Float[Array, " n_sft"],
     ) -> Complex[Array, "n_ref n_nu n_freq"]:
         def at_reference(
-            sft_power: Float[Array, "n_sft n_freq"],
+            power: Float[Array, "n_sft n_freq"],
         ) -> Complex[Array, "n_nu n_freq"]:
             # the SFT's place past its whole cell, the sky position's delay included
             fractions = grid_fractions + roemer_delays / time_step
             first_offsets = jnp.ceil(fractions - 0.5 * KERNEL_WIDTH)
             first_cells = grid_idxs + first_offsets.astype(jnp.int32)
-            grid = jnp.zeros((n_fft, sft_power.shape[1]), dtype=sft_power.dtype)
+            grid = jnp.zeros((n_fft, power.shape[1]), dtype=power.dtype)
             for cell_offset in range(KERNEL_WIDTH):
                 weights = kernel(fractions - (first_offsets + cell_offset))
-                weights = weights.astype(sft_power.dtype)
+                weights = weights.astype(power.dtype)
                 cells = jnp.mod(first_cells + cell_offset, n_fft)
-                grid = grid.at[cells].add(weights[:, None] * sft_power)
+                grid = grid.at[cells].add(weights[:, None] * power)
             corrected_grid = grid * grid_correction[:, None]
             reference_spectrum = jnp.fft.rfft(corrected_grid, axis=0)[:n_nu]
             return reference_spectrum
@@ -228,7 +228,7 @@ def data_harmonics(
     spectrum: Complex[Array, "n_sky n_ref n_nu n_freq"],
     nu_idxs: Int[Array, "n_class n_period n_harmonic"],
     nu_weights: Float[Array, "n_class n_period n_harmonic kernel_width"],
-    factors: Complex[Array, "n_class n_period n_harmonic"],
+    nu_correction: Complex[Array, "n_class n_period n_harmonic"],
     omega2_class: Int[Array, ""],
     period_start_idx: Int[Array, ""],
     *,
@@ -242,7 +242,7 @@ def data_harmonics(
         nu_idxs: First FFT frequency each (period, harmonic) reads, per omega^2
             class.
         nu_weights: Kernel weight on each of the frequencies it reads.
-        factors: Factor on each (period, harmonic) after the reading.
+        nu_correction: Factor on each (period, harmonic) after the reading.
         omega2_class: Omega^2 class of the sky batch.
         period_start_idx: First trial period of the run.
         period_batch_size: Number of trial periods in the run.
@@ -261,8 +261,8 @@ def data_harmonics(
         (omega2_class, period_start_idx, 0, 0),
         (1, period_batch_size, j_max, KERNEL_WIDTH),
     )[0]
-    run_factors = jax.lax.dynamic_slice(
-        factors,
+    run_correction = jax.lax.dynamic_slice(
+        nu_correction,
         (omega2_class, period_start_idx, 0),
         (1, period_batch_size, j_max),
     )[0]
@@ -276,7 +276,7 @@ def data_harmonics(
         for nu_offset in range(KERNEL_WIDTH):
             rows = reference_spectrum[run_idxs + nu_offset]
             harmonics = harmonics + run_weights[:, :, nu_offset, None] * rows
-        harmonics = run_factors[:, :, None] * harmonics
+        harmonics = run_correction[:, :, None] * harmonics
         return harmonics
 
     per_sky_point_and_reference = jax.vmap(jax.vmap(at_reference))
