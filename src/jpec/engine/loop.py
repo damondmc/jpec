@@ -33,6 +33,9 @@ class BandSearch:
     Attributes:
         config: How the search loop batches its work.
         n_top: Number of templates each match keeps per toplist.
+        freq_low: Frequency of the band's first bin [Hz].
+        n_band: Number of frequency bins in the band.
+        n_sfts: Number of SFTs over every detector.
         layout: Where the bank's templates read from the band, and their batches.
         toplist_f0_idxs: The base f0 points of each toplist, padded with `n_f0`.
         placed_template_harmonics: Each template's harmonics `tau[j, k]` at every
@@ -68,6 +71,9 @@ class BandSearch:
         """
         self.config = config
         self.n_top = n_top
+        self.freq_low = freq_low
+        self.n_band = n_band
+        self.n_sfts = times.size
         self.layout = bank_layout(
             bank,
             freq_low=freq_low,
@@ -119,6 +125,14 @@ class BandSearch:
             The weighted excess power at each Doppler reference, over the bins the
                 transform reads.
         """
+        data_band = (search_data.freq_low, search_data.n_band, search_data.n_sfts)
+        if data_band != (self.freq_low, self.n_band, self.n_sfts):
+            raise ValueError(
+                f"the data holds {search_data.n_band} bins from "
+                f"{search_data.freq_low:.5f} Hz in {search_data.n_sfts} SFTs; the "
+                f"bank is laid out on {self.n_band} bins from {self.freq_low:.5f} Hz "
+                f"in {self.n_sfts} SFTs"
+            )
         layout = self.layout
         alpha = float(layout.bank.alpha[sky_idx])
         delta = float(layout.bank.delta[sky_idx])

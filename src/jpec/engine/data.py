@@ -50,6 +50,15 @@ class SearchData:
         self.floor = floor
         self.t_ref = t_ref
         detector_sfts = list(sfts.values())
+        band_formats = {
+            name: (sft.tsft, sft.freq_low, sft.sft_data.shape[1], sft.window)
+            for name, sft in sfts.items()
+        }
+        if len(set(band_formats.values())) > 1:
+            raise ValueError(
+                "the detectors differ in SFT length, first frequency, number of "
+                f"bins or window: {band_formats}"
+            )
         # the same for every detector
         self.tsft = detector_sfts[0].tsft
         self.freq_low = detector_sfts[0].freq_low

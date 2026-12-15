@@ -452,3 +452,25 @@ def test_band_trim_leaves_the_statistic_unchanged(multi_reference_search):
             np.testing.assert_array_equal(
                 getattr(trimmed_grid, field), getattr(untrimmed_grid, field)
             )
+
+
+def test_data_on_another_band_raises(small_search):
+    search_data, band_search = small_search
+    band_high = search_data.freq_low + search_data.n_band / search_data.tsft
+    narrower_data = search_data.subband(
+        search_data.freq_low + 1.0 / search_data.tsft, band_high
+    )
+    with pytest.raises(ValueError, match="the bank is laid out on"):
+        band_search.doppler_correct(narrower_data, 0)
+
+
+def test_detectors_on_different_bands_raise(small_search):
+    search_data, _ = small_search
+    sft = search_data.sfts["H1"]
+    floor = search_data.floor["H1"]
+    with pytest.raises(ValueError, match="the detectors differ"):
+        SearchData(
+            {"H1": sft, "L1": sft.subband(slice(1, None))},
+            floor={"H1": floor, "L1": floor[:, 1:]},
+            t_ref=search_data.t_ref,
+        )
