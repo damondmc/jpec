@@ -80,8 +80,11 @@ def top_candidates(
     """
     toplist = Toplist(n_toplist)
     layout = band_search.layout
-    for sky_idxs in layout.sky_batches(search_loop_config.sky_batch_size):
-        for top in band_search.search_sky_batch(sky_idxs):
+    template_mask = layout.bank.all_templates()
+    for sky_idxs in layout.sky_batches(
+        search_loop_config.sky_batch_size, template_mask.sky_mask
+    ):
+        for top in band_search.search_sky_batch(sky_idxs, template_mask=template_mask):
             toplist.add_top(top)
     return toplist.descending(layout.bank)
 
@@ -200,8 +203,7 @@ def main() -> None:
         f"{SOURCE.ap:.2f} ls, {SOURCE.period / DAY:.3f} d"
     )
     print(
-        "top in noise alone: "
-        f"S = {noise_candidates[0].statistic / sigma_s:.1f} sigma_S"
+        f"top in noise alone: S = {noise_candidates[0].statistic / sigma_s:.1f} sigma_S"
     )
 
     plt.style.use("jpec.style")
@@ -236,9 +238,7 @@ def main() -> None:
     histogram_axes.legend()
 
     # the peak in (f0, P): every template at the top template's modulation depth
-    top_modulation_depth_bins = float(
-        top.parameters.modulation_depth_bins(TSFT)
-    )
+    top_modulation_depth_bins = float(top.parameters.modulation_depth_bins(TSFT))
     slice_candidates = [
         candidate
         for candidate in signal_candidates

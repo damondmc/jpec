@@ -124,7 +124,6 @@ def data_harmonics_at(power, times, *, omega, delays, j_max):
         times=np.asarray(times),
         omega=np.array([[float(omega)]]),
         j_max=j_max,
-        max_delay=float(np.abs(delays).max()),
     )
     spectrum = modulation_spectrum(
         jnp.asarray(power),
