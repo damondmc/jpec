@@ -267,7 +267,6 @@ class BandSearch:
             n_f0_bin_fractions=layout.f0_bin_fractions.size,
             n_batch_depths=layout.n_batch_depths,
             n_phi=layout.n_phi,
-            f0_batch_size=self.config.f0_batch_size,
         )
         return top_templates(
             max_statistic=max_statistic,

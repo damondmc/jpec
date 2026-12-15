@@ -15,4 +15,4 @@ GB = 2.0**30
 # numerical: search
 
 # bins a template keeps beyond its arc on each side, for the leakage
-ARC_PAD_BINS = 8.0
+ARC_PAD_BINS = 4.0

@@ -35,7 +35,6 @@ MULTI_REFERENCE_DOPPLER_MISMATCH = 1e-8
 # one depth-class pattern and each with its own f0 shifts
 THREE_SKY_LATTICE_IDXS = np.array([[0, 0], [1, 1], [2, -1]])
 PERIOD_BATCH_SIZE = 4
-F0_BATCH_SIZE = 8
 N_TOP = 20
 # one toplist over the whole band [Hz]
 ONE_TOPLIST_F0_EDGES = np.array([-np.inf, np.inf])
@@ -95,7 +94,6 @@ def band_search_on(
         bank,
         SearchLoopConfig(
             period_batch_size=PERIOD_BATCH_SIZE,
-            f0_batch_size=F0_BATCH_SIZE,
             doppler_mismatch=doppler_mismatch,
         ),
         freq_low=search_data.freq_low,
@@ -240,7 +238,6 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
             n_f0_bin_fractions=n_f0_bin_fractions,
             n_batch_depths=layout.n_batch_depths,
             n_phi=layout.n_phi,
-            f0_batch_size=F0_BATCH_SIZE,
         )
         whole_bin_shifts, f0_bin_fraction_shifts, depth_classes = (
             np.asarray(shifts[batch_idx])

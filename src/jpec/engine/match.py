@@ -147,7 +147,7 @@ def search_templates(
 
 @partial(
     jax.jit,
-    static_argnames=("n_f0_bin_fractions", "n_batch_depths", "n_phi", "f0_batch_size"),
+    static_argnames=("n_f0_bin_fractions", "n_batch_depths", "n_phi"),
 )
 def match_templates(
     data_harmonics: Complex[Array, "n_ref n_batch_period n_harmonic n_transformed_bin"],
@@ -166,7 +166,6 @@ def match_templates(
     n_f0_bin_fractions: int,
     n_batch_depths: int,
     n_phi: int,
-    f0_batch_size: int,
 ) -> tuple[
     Float[Array, "n_f0 n_batch_period n_batch_depth"],
     Int[Array, "n_f0 n_batch_period n_batch_depth"],
@@ -193,7 +192,6 @@ def match_templates(
         n_f0_bin_fractions: Number of bin fractions the templates are built at.
         n_batch_depths: Number of modulation depths matched.
         n_phi: Number of orbital phases the statistic is evaluated at.
-        f0_batch_size: Number of f0 points matched at once.
 
     Returns:
         The maximum of `S` over the orbital phase and the phase index it sits at,
@@ -256,12 +254,10 @@ def match_templates(
         )(coefficients)
         return jnp.max(statistic, axis=-1), jnp.argmax(statistic, axis=-1)
 
-    n_members = group_f0_idxs.shape[1]
-    # f0_batch_size rounded down to whole groups, at least one
+    # one group per step; with batch_size the step is vmapped, which compiles to a
+    # faster product than a step without it
     group_max_statistic, group_phase_idxs = jax.lax.map(
-        match_group,
-        (group_f0_idxs, group_f0_bin_fraction_idxs),
-        batch_size=max(f0_batch_size // n_members, 1),
+        match_group, (group_f0_idxs, group_f0_bin_fraction_idxs), batch_size=1
     )
     # each f0 point back in its own row; a repeated member writes the same values
     flat_f0_idxs = group_f0_idxs.ravel()

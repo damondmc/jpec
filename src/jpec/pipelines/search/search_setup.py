@@ -92,7 +92,6 @@ def search_memory_gb(
     n_band: int,
     n_sfts: int,
     sky_batch_size: int,
-    f0_batch_size: int,
     grid: ModulationGrid,
 ) -> float:
     """Giga-bytes a search over a band holds at its peak.
@@ -102,7 +101,6 @@ def search_memory_gb(
         n_band: Number of bins of the band.
         n_sfts: Number of SFTs over every detector.
         sky_batch_size: Number of sky points per sky batch.
-        f0_batch_size: Number of f0 points matched at once.
         grid: The search's modulation grid.
 
     Returns:
@@ -120,9 +118,7 @@ def search_memory_gb(
     n_transformed_bins = layout.n_transformed_bins
     n_batch_depths = layout.n_batch_depths
     batches_j_max = layout.batches_j_max
-    n_groups, n_members = layout.group_f0_idxs.shape
-    n_matched_groups = min(n_groups, max(f0_batch_size // n_members, 1))
-    n_matched_f0_points = n_matched_groups * n_members
+    n_members = layout.group_f0_idxs.shape[1]
     # the batch of sky points' transformed bins, at every reference
     stack_bytes = (
         sky_batch_size * n_doppler_refs * n_sfts * n_transformed_bins * FLOAT32_BYTES
@@ -149,8 +145,8 @@ def search_memory_gb(
         + 3 * time_grid_bytes
         + KERNEL_WIDTH * sky_batch_size * n_sfts * n_transformed_bins * FLOAT32_BYTES
     )
-    # the batch's harmonics twice, the shifted templates and the data windows of the
-    # groups matched at once, and the match's overlaps and S(phi_b)
+    # the batch's harmonics twice, the shifted templates and the data windows of one
+    # f0 group, and the match's overlaps and S(phi_b)
     per_period_bytes = (
         2
         * sky_batch_size
@@ -158,14 +154,10 @@ def search_memory_gb(
         * batches_j_max
         * n_transformed_bins
         * COMPLEX64_BYTES
-        + n_matched_groups
-        * n_batch_depths
-        * batches_j_max
-        * n_padded_window_bins
-        * COMPLEX64_BYTES
-        + n_matched_f0_points * batches_j_max * n_padded_window_bins * COMPLEX64_BYTES
-        + n_matched_f0_points * n_batch_depths * batches_j_max * COMPLEX64_BYTES
-        + n_matched_f0_points * n_batch_depths * layout.n_phi * FLOAT32_BYTES
+        + n_batch_depths * batches_j_max * n_padded_window_bins * COMPLEX64_BYTES
+        + n_members * batches_j_max * n_padded_window_bins * COMPLEX64_BYTES
+        + n_members * n_batch_depths * batches_j_max * COMPLEX64_BYTES
+        + n_members * n_batch_depths * layout.n_phi * FLOAT32_BYTES
     )
     # reading and matching: the stack twice, the spectrum, and a full run of periods
     read_and_match_bytes = (
@@ -341,7 +333,6 @@ def run(args: argparse.Namespace) -> None:
                 n_band=n_band,
                 n_sfts=n_sfts,
                 sky_batch_size=search_loop_config.sky_batch_size,
-                f0_batch_size=search_loop_config.f0_batch_size,
                 grid=grid,
             )
             hours = None

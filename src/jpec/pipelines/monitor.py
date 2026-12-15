@@ -256,7 +256,6 @@ class RunLogger:
         self.info(f"f0 bin fractions per bin: {search_loop_config.n_f0_bin_fractions}")
         self.info(f"Sky points per sky batch: {search_loop_config.sky_batch_size}")
         self.info(f"Periods per template batch: {search_loop_config.period_batch_size}")
-        self.info(f"f0 points per match batch: {search_loop_config.f0_batch_size}")
         self.info(f"Share of harmonics matched: {search_loop_config.harmonic_fraction}")
 
     def search_summary(

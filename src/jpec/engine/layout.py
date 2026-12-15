@@ -18,9 +18,6 @@ from jpec.waveform.harmonics import (
 from jpec.waveform.plane import arc_bin_offsets
 from jpec.waveform.window import Window, freq_bin_curvature
 
-# a batch's harmonic count is rounded up to a multiple of this
-HARMONIC_COUNT_STEP = 32
-
 
 class TemplateBatch(NamedTuple):
     """Trial periods and the modulation depths holding their in-range templates.
@@ -523,18 +520,12 @@ def bank_layout(
         np.abs(f0_bin_fractions[None, :] - exact_f0_bin_fractions[:, None]), axis=1
     )
     group_f0_idxs, group_f0_bin_fraction_idxs = f0_groups(f0_bin_fraction_idxs)
-    # each depth's share of its harmonics at its deepest depth class, rounded up to
-    # the step and at most j_max
+    # each depth's share of its harmonics at its deepest depth class, at most j_max
     depth_j_kept = [
         harmonic_count(float(depth_bins), harmonic_fraction=harmonic_fraction)
         for depth_bins in deepest_class_depth_bins
     ]
-    depth_j_max = np.array(
-        [
-            min(HARMONIC_COUNT_STEP * math.ceil(j_kept / HARMONIC_COUNT_STEP), j_max)
-            for j_kept in depth_j_kept
-        ]
-    )
+    depth_j_max = np.array([min(j_kept, j_max) for j_kept in depth_j_kept])
     template_batches, n_batch_depths = split_periods(
         ap_in_range=ap_in_range,
         ap_block_idxs=bank.ap_block_idxs,

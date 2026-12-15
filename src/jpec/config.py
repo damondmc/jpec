@@ -109,8 +109,6 @@ class SearchLoopConfig(BaseModel):
     sky_batch_size: int = Field(default=1, ge=1)
     # trial periods per template batch
     period_batch_size: int = Field(default=16, ge=1)
-    # f0 points matched at once
-    f0_batch_size: int = Field(default=32, ge=1)
     # f0 bin fractions across one bin the templates are built at
     n_f0_bin_fractions: int = Field(default=4, ge=1)
     # share of each modulation depth's harmonics matched
