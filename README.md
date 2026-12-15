@@ -60,9 +60,9 @@ F_{jk} = \big\langle p_k(t_n)\, e^{-i j x_n} \big\rangle_n,
 $$
 
 with $x_n$ the orbital phase of SFT $n$ in barycenter time and $R_n$ the Solar System
-Roemer delay toward the sky point at $t_n$. It is a direct average over the SFTs at their
-own timestamps, so gaps and uneven sampling cost nothing; $j = 0$, the mean power, is dropped. It depends on $(f_0, \alpha, \delta, P)$ and
-is shared by every $a_p$ and $\phi_b$.
+Roemer delay toward the sky point at $t_n$. It is an average over the SFTs at their
+own timestamps; $j = 0$, the mean power, is
+dropped. It depends on $(f_0, \alpha, \delta, P)$ and is shared by every $a_p$ and $\phi_b$.
 
 **3. The template's harmonics.** The arc's power response
 $T_k(\theta) = W(k + \Delta k \cos\theta)$, with $W$ the window's power kernel, has the

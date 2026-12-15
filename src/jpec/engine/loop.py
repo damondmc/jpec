@@ -255,8 +255,8 @@ class BandSearch:
             data_harmonics=data_harmonics,
             placed_harmonics=self.placed_template_harmonics,
             window_start_idxs=layout.window_start_idxs,
+            doppler_reference_idxs=layout.doppler_reference_idxs,
             group_f0_idxs=layout.group_f0_idxs,
-            group_doppler_reference_idxs=layout.group_doppler_reference_idxs,
             group_f0_bin_fraction_idxs=layout.group_f0_bin_fraction_idxs,
             modulation_depth_start_idx=layout.template_batches[
                 batch_idx

@@ -70,8 +70,7 @@ class BankLayout(NamedTuple):
         f0_bin_fractions: Where in its frequency bin a template's f0 is built, from
             the bin's centre [bins].
         f0_bin_fraction_idxs: Which f0 bin fraction each f0 point takes.
-        group_f0_idxs: The f0 points of each (reference, bin fraction) group.
-        group_doppler_reference_idxs: The reference each group reads.
+        group_f0_idxs: The f0 points of each bin fraction group.
         group_f0_bin_fraction_idxs: The bin fraction each group takes before any shift.
         bin_offsets: Bin centres of every template window, offsets from f0 [bins].
         j_max: Highest harmonic a template is built with.
@@ -95,7 +94,6 @@ class BankLayout(NamedTuple):
     f0_bin_fractions: Float[np.ndarray, " n_f0_bin_fraction"]
     f0_bin_fraction_idxs: Int[Array, " n_f0"]
     group_f0_idxs: Int[Array, "n_group n_member"]
-    group_doppler_reference_idxs: Int[Array, " n_group"]
     group_f0_bin_fraction_idxs: Int[Array, " n_group"]
     bin_offsets: Float[np.ndarray, " n_freq"]
     j_max: int
@@ -314,38 +312,21 @@ def split_periods(
 
 
 def f0_groups(
-    doppler_reference_idxs: Int[np.ndarray, " n_f0"],
     f0_bin_fraction_idxs: Int[np.ndarray, " n_f0"],
-) -> tuple[
-    Int[np.ndarray, "n_group n_member"],
-    Int[np.ndarray, " n_group"],
-    Int[np.ndarray, " n_group"],
-]:
-    """The f0 points that read one reference at one bin fraction, padded to one size.
+) -> tuple[Int[np.ndarray, "n_group n_member"], Int[np.ndarray, " n_group"]]:
+    """The f0 points at one bin fraction, padded to one size.
 
     Args:
-        doppler_reference_idxs: The reference each f0 point reads.
         f0_bin_fraction_idxs: The bin fraction each f0 point takes.
 
     Returns:
         Each group's f0 points, its last repeated to the largest group's size, and
-            each group's reference and bin fraction.
+            each group's bin fraction.
     """
-    group_keys = sorted(
-        set(
-            zip(
-                doppler_reference_idxs.tolist(),
-                f0_bin_fraction_idxs.tolist(),
-                strict=True,
-            )
-        )
-    )
+    group_f0_bin_fraction_idxs = np.unique(f0_bin_fraction_idxs)
     members = [
-        np.flatnonzero(
-            (doppler_reference_idxs == reference_idx)
-            & (f0_bin_fraction_idxs == fraction_idx)
-        )
-        for reference_idx, fraction_idx in group_keys
+        np.flatnonzero(f0_bin_fraction_idxs == fraction_idx)
+        for fraction_idx in group_f0_bin_fraction_idxs
     ]
     n_members = max(member.size for member in members)
     group_f0_idxs = np.stack(
@@ -354,13 +335,7 @@ def f0_groups(
             for member in members
         ]
     )
-    group_doppler_reference_idxs = np.array(
-        [reference_idx for reference_idx, _ in group_keys]
-    )
-    group_f0_bin_fraction_idxs = np.array(
-        [fraction_idx for _, fraction_idx in group_keys]
-    )
-    return group_f0_idxs, group_doppler_reference_idxs, group_f0_bin_fraction_idxs
+    return group_f0_idxs, group_f0_bin_fraction_idxs
 
 
 def doppler_reference_count(
@@ -450,9 +425,24 @@ def bank_layout(
     """
     tsft = bank.tsft
     f0 = bank.f0
-    # templates are built one depth step past the deepest base depth, which holds
-    # every depth class
-    deepest_depth_bins = bank.max_modulation_depth * tsft
+    # no wider than the bank, as a bank around one source is
+    n_periods = bank.omega2.size
+    period_batch_size = min(period_batch_size, n_periods)
+    # in range at any omega^2 class and any depth class, which each period takes
+    # independently of the others
+    n_omega2_classes = bank.omega2_shift_fractions.size
+    ap_in_range = np.zeros((n_periods, bank.modulation_depth.size), dtype=bool)
+    for omega2_class in range(n_omega2_classes):
+        for depth_class in range(bank.depth_shift_fractions.size):
+            ap_in_range |= bank.ap_in_range(
+                omega2_class, np.full(n_periods, depth_class)
+            )
+    # each depth at its deepest depth class
+    deepest_class_depth_bins = (
+        bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1)) * tsft
+    )
+    # templates are sized for the deepest depth in range at any period
+    deepest_depth_bins = float(deepest_class_depth_bins[ap_in_range.any(axis=0)].max())
     j_max = harmonic_count(deepest_depth_bins)
     n_theta = theta_sample_count(j_max)
     bin_offsets = np.asarray(arc_bin_offsets(deepest_depth_bins, pad_bins=ARC_PAD_BINS))
@@ -532,18 +522,9 @@ def bank_layout(
     f0_bin_fraction_idxs = np.argmin(
         np.abs(f0_bin_fractions[None, :] - exact_f0_bin_fractions[:, None]), axis=1
     )
-    group_f0_idxs, group_doppler_reference_idxs, group_f0_bin_fraction_idxs = f0_groups(
-        doppler_reference_idxs=doppler_reference_idxs,
-        f0_bin_fraction_idxs=f0_bin_fraction_idxs,
-    )
-    # no wider than the bank, as a bank around one source is
-    n_periods = bank.omega2.size
-    period_batch_size = min(period_batch_size, n_periods)
+    group_f0_idxs, group_f0_bin_fraction_idxs = f0_groups(f0_bin_fraction_idxs)
     # each depth's share of its harmonics at its deepest depth class, rounded up to
     # the step and at most j_max
-    deepest_class_depth_bins = (
-        bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1)) * tsft
-    )
     depth_j_kept = [
         harmonic_count(float(depth_bins), harmonic_fraction=harmonic_fraction)
         for depth_bins in deepest_class_depth_bins
@@ -554,15 +535,6 @@ def bank_layout(
             for j_kept in depth_j_kept
         ]
     )
-    # in range at any omega^2 class and any depth class, which each period takes
-    # independently of the others
-    n_omega2_classes = bank.omega2_shift_fractions.size
-    ap_in_range = np.zeros((n_periods, bank.modulation_depth.size), dtype=bool)
-    for omega2_class in range(n_omega2_classes):
-        for depth_class in range(bank.depth_shift_fractions.size):
-            ap_in_range |= bank.ap_in_range(
-                omega2_class, np.full(n_periods, depth_class)
-            )
     template_batches, n_batch_depths = split_periods(
         ap_in_range=ap_in_range,
         ap_block_idxs=bank.ap_block_idxs,
@@ -605,7 +577,6 @@ def bank_layout(
         f0_bin_fractions=f0_bin_fractions,
         f0_bin_fraction_idxs=jnp.asarray(f0_bin_fraction_idxs),
         group_f0_idxs=jnp.asarray(group_f0_idxs),
-        group_doppler_reference_idxs=jnp.asarray(group_doppler_reference_idxs),
         group_f0_bin_fraction_idxs=jnp.asarray(group_f0_bin_fraction_idxs),
         bin_offsets=bin_offsets,
         j_max=j_max,

@@ -155,8 +155,8 @@ def match_templates(
         Array, "n_placement n_class n_depth n_harmonic n_padded_freq"
     ],
     window_start_idxs: Int[Array, " n_f0"],
+    doppler_reference_idxs: Int[Array, " n_f0"],
     group_f0_idxs: Int[Array, "n_group n_member"],
-    group_doppler_reference_idxs: Int[Array, " n_group"],
     group_f0_bin_fraction_idxs: Int[Array, " n_group"],
     modulation_depth_start_idx: Int[Array, ""],
     whole_bin_shifts: Int[Array, "n_batch_period n_batch_depth"],
@@ -181,8 +181,8 @@ def match_templates(
             per depth class and modulation depth.
         window_start_idxs: First bin of each f0 point's template window, among its
             reference's transformed bins.
-        group_f0_idxs: The f0 points of each (reference, bin fraction) group.
-        group_doppler_reference_idxs: The reference each group reads.
+        doppler_reference_idxs: The Doppler reference each f0 point reads.
+        group_f0_idxs: The f0 points of each bin fraction group.
         group_f0_bin_fraction_idxs: The bin fraction each group takes.
         modulation_depth_start_idx: First modulation depth matched.
         whole_bin_shifts: Whole bins each (period, modulation depth) moves the f0
@@ -206,11 +206,12 @@ def match_templates(
     def window_data_harmonics(
         reference_idx: Int[Array, ""], window_start_idx: Int[Array, ""]
     ) -> Complex[Array, "n_batch_period n_harmonic n_padded_freq"]:
-        return jax.lax.dynamic_slice(
-            data_harmonics[reference_idx],
-            (0, 0, window_start_idx),
-            (n_periods, j_max, n_padded_bins),
-        )
+        window = jax.lax.dynamic_slice(
+            data_harmonics,
+            (reference_idx, 0, 0, window_start_idx),
+            (1, n_periods, j_max, n_padded_bins),
+        )[0]
+        return window
 
     def placed_template(
         placed_idx: Int[Array, ""],
@@ -229,14 +230,14 @@ def match_templates(
     )
 
     def match_group(
-        group: tuple[Int[Array, " n_member"], Int[Array, ""], Int[Array, ""]],
+        group: tuple[Int[Array, " n_member"], Int[Array, ""]],
     ) -> tuple[
         Float[Array, "n_member n_batch_period n_batch_depth"],
         Int[Array, "n_member n_batch_period n_batch_depth"],
     ]:
-        f0_idxs, reference_idx, fraction_idx = group
-        member_data_harmonics = jax.vmap(window_data_harmonics, in_axes=(None, 0))(
-            reference_idx, window_start_idxs[f0_idxs]
+        f0_idxs, fraction_idx = group
+        member_data_harmonics = jax.vmap(window_data_harmonics)(
+            doppler_reference_idxs[f0_idxs], window_start_idxs[f0_idxs]
         )
         # a group's f0 points share one template per (period, modulation depth): at
         # bin fraction index i moved by u bin fractions and s whole bins, it is bin
@@ -259,7 +260,7 @@ def match_templates(
     # f0_batch_size rounded down to whole groups, at least one
     group_max_statistic, group_phase_idxs = jax.lax.map(
         match_group,
-        (group_f0_idxs, group_doppler_reference_idxs, group_f0_bin_fraction_idxs),
+        (group_f0_idxs, group_f0_bin_fraction_idxs),
         batch_size=max(f0_batch_size // n_members, 1),
     )
     # each f0 point back in its own row; a repeated member writes the same values
