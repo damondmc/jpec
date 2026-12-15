@@ -1,14 +1,9 @@
 import jax.numpy as jnp
 import numpy as np
-import pytest
-from signals import Case, harmonic_transform, orbit_offset
+from signals import Case, harmonic_overlap, harmonic_transform, orbit_offset
 
 from jpec.constant import ARC_PAD_BINS
-from jpec.stat.matched_filter import (
-    harmonic_overlap,
-    max_over_phase,
-    statistic_over_phase,
-)
+from jpec.stat.matched_filter import statistic_over_phase
 from jpec.waveform.harmonics import (
     harmonic_count,
     theta_sample_count,
@@ -69,38 +64,12 @@ def test_shifting_the_peak(case: Case, setup):
     assert abs(error) <= np.pi / setup["n_theta"]
 
 
-def test_harmonic_shape_mismatch(setup):
-    with pytest.raises(ValueError, match="shape mismatch"):
-        harmonic_overlap(
-            data_harmonics=setup["data_harmonics"][:, :-1],
-            template_harmonics=setup["template_harmonics"],
-        )
-
-
 def test_statistic_over_phase_shape(setup):
     coefficients = harmonic_overlap(
         data_harmonics=setup["data_harmonics"],
         template_harmonics=setup["template_harmonics"],
     )
     assert statistic_over_phase(coefficients, n_phi=256).shape == (256,)
-
-
-def test_max_over_phase_is_the_peak_of_the_statistic(setup):
-    """max_over_phase returns the peak of statistic_over_phase and its index."""
-    statistic = statistic_over_phase(
-        harmonic_overlap(
-            data_harmonics=setup["data_harmonics"],
-            template_harmonics=setup["template_harmonics"],
-        ),
-        n_phi=setup["n_theta"],
-    )
-    value, phase_idx = max_over_phase(
-        data_harmonics=setup["data_harmonics"],
-        template_harmonics=setup["template_harmonics"],
-        n_phi=setup["n_theta"],
-    )
-    assert int(phase_idx) == int(jnp.argmax(statistic))
-    assert float(value) == pytest.approx(float(jnp.max(statistic)), rel=1e-12)
 
 
 def test_det_stat_in_float32(case: Case):

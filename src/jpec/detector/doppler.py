@@ -29,6 +29,7 @@ def sky_direction(
     )
 
 
+@jax.jit
 def solar_roemer_delay(
     position: Float[Array, "n_sft 3"],
     *,
@@ -52,7 +53,8 @@ def solar_roemer_delay(
     direction = sky_direction(alpha, delta)
     # full float32: a GPU's default rounds the inputs to TF32, off by up to 0.3 s
     # on a 500 s delay
-    return jnp.matmul(direction.T, position.T, precision=jax.lax.Precision.HIGHEST)
+    delay = jnp.matmul(direction.T, position.T, precision=jax.lax.Precision.HIGHEST)
+    return delay
 
 
 def line_of_sight_velocity(
@@ -195,9 +197,7 @@ def doppler_corrected_mean_power(
         shift = doppler_reference * v_dot_n * tsft
         # fractional bins of the detector-frame spectrum each corrected bin reads,
         # held at the band's first and last bin
-        shifted_bins = jnp.clip(
-            bin_idxs[None, :] + shift[:, None], 0, n_band_bins - 1
-        )
+        shifted_bins = jnp.clip(bin_idxs[None, :] + shift[:, None], 0, n_band_bins - 1)
         # linear interpolation between the two band bins around each read
         low_idxs = jnp.clip(
             jnp.floor(shifted_bins).astype(jnp.int32), 0, n_band_bins - 2

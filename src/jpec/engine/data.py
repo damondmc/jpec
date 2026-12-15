@@ -1,6 +1,5 @@
 """The band one job searches: its width, its SFTs on the device, and its epoch."""
 
-import math
 from functools import cached_property
 
 import jax.numpy as jnp
@@ -8,35 +7,9 @@ import numpy as np
 from jaxtyping import Array, Complex, Float
 
 from jpec.config import DataSetup
-from jpec.constant import ARC_PAD_BINS, V_MAX
 from jpec.detector.sft import SFTData, load_sft_data
+from jpec.injection.signal import sft_with_simulated_signal
 from jpec.noise.floor import noise_floor
-from jpec.waveform.plane import arc_bin_offsets
-
-
-def freq_band_edges(
-    f0_low: float, f0_high: float, *, max_modulation_depth: float, tsft: float
-) -> tuple[float, float]:
-    """The band a search over [f0_low, f0_high] reads, with Doppler shift and window.
-
-    Args:
-        f0_low: Lowest template f0 [Hz].
-        f0_high: Highest template f0, with its shift [Hz].
-        max_modulation_depth: Deepest template depth, with its shift [Hz].
-        tsft: SFT length [s].
-
-    Returns:
-        The band's low and high edge [Hz].
-    """
-    n_window_bins = arc_bin_offsets(
-        max_modulation_depth * tsft, pad_bins=ARC_PAD_BINS
-    ).shape[0]
-    n_doppler_bins = math.ceil(f0_high * V_MAX * tsft)
-    # a window of 2h + 1 bins runs h bins below its nearest bin and h + 1 from it up;
-    # the f0 shift is read in whole bins, up to one past f0_high
-    n_low_bins = n_doppler_bins + n_window_bins // 2
-    n_high_bins = n_doppler_bins + (n_window_bins - n_window_bins // 2) + 1
-    return f0_low - n_low_bins / tsft, f0_high + n_high_bins / tsft
 
 
 class SearchData:
@@ -129,6 +102,29 @@ class SearchData:
         sfts = [sft.subband(bin_idxs) for sft in self.sfts]
         floor = [floor_per_detector[:, bin_idxs] for floor_per_detector in self.floor]
         return SearchData(sfts, floor=floor, t_ref=self.t_ref)
+
+    def with_injection(
+        self,
+        unit_injection_sfts: list[Complex[Array, "n_sft n_band"]],
+        *,
+        h0: float,
+    ) -> "SearchData":
+        """This band with a simulated signal added to its SFTs.
+
+        Args:
+            unit_injection_sfts: The signal at unit amplitude on this band's bins
+                and SFT times, per detector, in strain x s.
+            h0: Strain amplitude.
+
+        Returns:
+            The injected SFTs with this band's floor and epoch.
+        """
+        injected_sfts = []
+        for sft, unit_injection_sft in zip(self.sfts, unit_injection_sfts, strict=True):
+            injected_sft = sft_with_simulated_signal(sft, unit_injection_sft, h0=h0)
+            injected_sfts.append(injected_sft)
+        search_data = SearchData(injected_sfts, floor=self.floor, t_ref=self.t_ref)
+        return search_data
 
     @cached_property
     def sft_time_series(self) -> list[Complex[Array, "n_sft n_band"]]:

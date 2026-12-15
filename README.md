@@ -127,12 +127,13 @@ import jax.numpy as jnp
 import numpy as np
 
 from jpec.constant import ARC_PAD_BINS, DAY
-from jpec.params import Parameters
-from jpec.stat.matched_filter import (
+from jpec.engine.transform import (
     data_harmonics,
-    max_over_phase,
-    orbital_phase_mod_2pi,
+    modulation_grid,
+    modulation_spectrum,
 )
+from jpec.params import Parameters
+from jpec.stat.matched_filter import statistic_over_phase
 from jpec.waveform.harmonics import (
     harmonic_count,
     template_harmonics,
@@ -171,13 +172,38 @@ tau = template_harmonics(
     window=window,
 )
 
-# the data's harmonics: a second Fourier transform, of the power in orbital phase
-phase = orbital_phase_mod_2pi(times, signal.omega)
-F = data_harmonics(sft_power, jnp.asarray(phase), j_max=j_max)
+# the data's harmonics: a second Fourier transform, of the power in orbital phase,
+# read from the power's modulation spectrum at the signal's period
+grid = modulation_grid(
+    times=np.asarray(times), omega=np.array([[float(signal.omega)]]), j_max=j_max
+)
+# one sky point at one Doppler reference, with no Solar System Roemer delay
+spectrum = modulation_spectrum(
+    weighted_excess_power=sft_power[None, None],
+    solar_roemer_delays=jnp.zeros((1, times.size)),
+    grid_idxs=grid.grid_idxs,
+    grid_fractions=grid.grid_fractions,
+    grid_correction=grid.grid_correction,
+    time_step=grid.time_step,
+    n_fft=grid.n_fft,
+    n_nu=grid.n_nu,
+)
+F = data_harmonics(
+    spectrum=spectrum,
+    nu_idxs=grid.nu_idxs,
+    nu_weights=grid.nu_weights,
+    factors=grid.factors,
+    omega2_class=0,
+    period_start_idx=0,
+    period_batch_size=1,
+    j_max=j_max,
+)[0, 0, 0]
 
-# the matched filter, over every orbital phase, read on the template's own phase grid
-S, phase_idx = max_over_phase(F, tau, n_phi=n_theta)
-phi_b = 2.0 * np.pi * int(phase_idx) / n_theta
+# the matched filter: the overlap of data and template at each harmonic, then the
+# statistic over every orbital phase, read on the template's own phase grid
+overlap = jnp.einsum("jk,jk->j", jnp.conj(tau), F) / jnp.linalg.norm(tau)
+S = statistic_over_phase(overlap, n_phi=n_theta)
+phi_b = 2.0 * np.pi * int(jnp.argmax(S)) / n_theta
 print(f"top template at phi_b = {phi_b:.2f} rad; injected {signal.phi_b:.2f} rad")
 ```
 

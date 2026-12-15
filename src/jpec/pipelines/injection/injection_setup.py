@@ -22,7 +22,7 @@ from jpec.config import (
     read_json,
 )
 from jpec.detector.site import Observation, reference_epoch
-from jpec.engine.data import freq_band_edges
+from jpec.engine.layout import freq_band_edges
 from jpec.pipelines.monitor import RunLogger
 
 

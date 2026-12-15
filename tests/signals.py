@@ -8,12 +8,13 @@ import numpy as np
 
 from jpec.constant import ARC_PAD_BINS, DAY
 from jpec.detector.doppler import doppler_corrected_power, solar_roemer_delay
-from jpec.params import Parameters
-from jpec.stat.data_harmonics import (
+from jpec.engine.transform import (
     data_harmonics,
-    data_harmonics_plan,
+    modulation_grid,
     modulation_spectrum,
 )
+from jpec.params import Parameters
+from jpec.stat.matched_filter import statistic_over_phase
 from jpec.waveform.harmonics import (
     harmonic_count,
     template_harmonics,
@@ -105,6 +106,21 @@ def harmonic_transform(plane):
     return jnp.fft.rfft(plane, axis=0) / plane.shape[0]
 
 
+def harmonic_overlap(data_harmonics, template_harmonics):
+    """One template's `c[j] = sum_k conj(tau[j, k]) F[j, k] / ||tau||`."""
+    norm = jnp.sqrt(jnp.sum(jnp.abs(template_harmonics) ** 2))
+    overlap = jnp.einsum("jk,jk->j", jnp.conj(template_harmonics), data_harmonics)
+    return overlap / norm
+
+
+def max_over_phase(data_harmonics, template_harmonics, *, n_phi):
+    """One template's statistic maximized over orbital phase, and the phase index."""
+    coefficients = harmonic_overlap(data_harmonics, template_harmonics)
+    statistic = statistic_over_phase(coefficients, n_phi=n_phi)
+    phase_idx = jnp.argmax(statistic)
+    return statistic[phase_idx], phase_idx
+
+
 def direct_data_harmonics(power, barycenter_times, omega, j_max):
     """Reference `F[j, k]` of each period, the direct sum over the SFTs in float64."""
     harmonics = np.arange(1, j_max + 1)
@@ -120,24 +136,32 @@ def direct_data_harmonics(power, barycenter_times, omega, j_max):
 def data_harmonics_at(power, times, *, omega, delays, j_max):
     """`F[j, k]` at one period, through the modulation spectrum as the search does."""
     delays = np.asarray(delays, dtype=np.float64)
-    plan = data_harmonics_plan(
+    grid = modulation_grid(
         times=np.asarray(times),
         omega=np.array([[float(omega)]]),
         j_max=j_max,
     )
+    # one sky point at one Doppler reference
     spectrum = modulation_spectrum(
-        jnp.asarray(power),
-        jnp.asarray(delays),
-        plan.grid_idxs,
-        plan.grid_fractions,
-        plan.grid_correction,
-        time_step=plan.time_step,
-        n_fft=plan.n_fft,
-        n_nu=plan.n_nu,
+        weighted_excess_power=jnp.asarray(power)[None, None],
+        solar_roemer_delays=jnp.asarray(delays)[None],
+        grid_idxs=grid.grid_idxs,
+        grid_fractions=grid.grid_fractions,
+        grid_correction=grid.grid_correction,
+        time_step=grid.time_step,
+        n_fft=grid.n_fft,
+        n_nu=grid.n_nu,
     )
     harmonics = data_harmonics(
-        spectrum, plan.nu_idxs[0], plan.nu_weights[0], plan.factors[0]
-    )[0]
+        spectrum=spectrum,
+        nu_idxs=grid.nu_idxs,
+        nu_weights=grid.nu_weights,
+        factors=grid.factors,
+        omega2_class=0,
+        period_start_idx=0,
+        period_batch_size=1,
+        j_max=j_max,
+    )[0, 0, 0]
     return harmonics
 
 

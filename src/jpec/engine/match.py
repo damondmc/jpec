@@ -4,6 +4,7 @@ from functools import partial
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jaxtyping import Array, Bool, Complex, Float, Int
 
 from jpec.stat.matched_filter import statistic_over_phase
@@ -56,9 +57,7 @@ def placed_template_harmonics(
     ],
     *,
     n_pad: int,
-) -> Complex[
-    Array, "n_placement n_class n_depth n_harmonic n_padded_freq"
-]:
+) -> Complex[Array, "n_placement n_class n_depth n_harmonic n_padded_freq"]:
     """Template harmonics at every bin fraction and placement in a widened window.
 
     Index `s` holds the templates of bin fraction index `s % n_f0_bin_fraction` placed
@@ -103,20 +102,67 @@ def template_norms_squared(
     return jnp.cumsum(jnp.sum(jnp.abs(template_harmonics) ** 2, axis=-1), axis=-1)
 
 
+def search_templates(
+    bin_offsets: Float[np.ndarray, " n_freq"],
+    f0_bin_fractions: Float[np.ndarray, " n_f0_bin_fraction"],
+    modulation_depth_bins: Float[np.ndarray, "n_class n_depth"],
+    *,
+    n_theta: int,
+    j_max: int,
+    window: Window,
+    n_pad: int,
+    batch_size: int,
+) -> tuple[
+    Complex[Array, "n_placement n_class n_depth n_harmonic n_padded_freq"],
+    Float[Array, "n_f0_bin_fraction n_class n_depth n_harmonic"],
+]:
+    """Every template's harmonics at each placement, and their squared norms.
+
+    Args:
+        bin_offsets: Bin centres of a template window, as offsets from f0 [bins].
+        f0_bin_fractions: Where in its frequency bin a template's f0 is built, from
+            the bin's centre [bins].
+        modulation_depth_bins: The modulation depths of each depth class [bins].
+        n_theta: Number of orbital phases sampled.
+        j_max: Highest harmonic kept.
+        window: The window the SFTs were made with.
+        n_pad: Number of bins the window is widened by.
+        batch_size: Number of modulation depths built at once.
+
+    Returns:
+        The templates at every bin fraction and whole-bin placement, and each
+            template's squared norm over its first harmonics.
+    """
+    # tau[j, k] per (bin fraction, depth class, modulation depth)
+    templates_per_fraction = []
+    for f0_bin_fraction in f0_bin_fractions:
+        fraction_templates = template_harmonics_at_depths(
+            bin_offsets=jnp.asarray(bin_offsets - f0_bin_fraction),
+            modulation_depth_bins=jnp.asarray(modulation_depth_bins.ravel()),
+            n_theta=n_theta,
+            j_max=j_max,
+            window=window,
+            batch_size=batch_size,
+        )
+        templates_per_fraction.append(
+            fraction_templates.reshape(*modulation_depth_bins.shape, j_max, -1)
+        )
+    templates = jnp.stack(templates_per_fraction)
+    placed_harmonics = placed_template_harmonics(templates, n_pad=n_pad)
+    norms_squared = template_norms_squared(templates)
+    return placed_harmonics, norms_squared
+
+
 @partial(
     jax.jit,
     static_argnames=("n_batch_depths", "n_phi", "f0_batch_size"),
 )
 def matched_filter_grid(
-    data_harmonics: Complex[
-        Array, "n_ref n_batch_period n_harmonic n_transformed_bin"
-    ],
+    data_harmonics: Complex[Array, "n_ref n_batch_period n_harmonic n_transformed_bin"],
     placed_harmonics: Complex[
         Array, "n_placement n_class n_depth n_harmonic n_padded_freq"
     ],
-    norms_squared: Float[
-        Array, "n_f0_bin_fraction n_class n_depth n_harmonic"
-    ],
+    norms_squared: Float[Array, "n_f0_bin_fraction n_class n_depth n_harmonic"],
     window_start_idxs: Int[Array, " n_f0"],
     group_f0_idxs: Int[Array, "n_group n_member"],
     group_doppler_reference_idxs: Int[Array, " n_group"],
@@ -249,6 +295,38 @@ def matched_filter_grid(
         .set(group_phase_idxs.reshape(-1, *grid_shape[1:]))
     )
     return max_statistic, phase_idxs
+
+
+def f0_idxs_per_toplist(
+    f0: Float[np.ndarray, " n_f0"],
+    toplist_f0_edges: Float[np.ndarray, " n_toplist_edge"],
+) -> Int[np.ndarray, "n_toplist n_member"]:
+    """The f0 points of each toplist.
+
+    f0 outside the edges goes to the first or last toplist. Membership is by the base
+    f0 grid: a template's reported f0, its sky point's shift added, may lie up to one
+    f0 step above its base f0, and so past its toplist's high edge.
+
+    Args:
+        f0: Frequency of each base f0 point [Hz].
+        toplist_f0_edges: Edges of the toplists' f0 intervals [Hz], low to high.
+
+    Returns:
+        Index of each toplist's f0 points, in f0 order, padded with `n_f0`.
+    """
+    n_toplists = toplist_f0_edges.size - 1
+    # the toplist each f0 point goes to
+    toplist_idxs = np.clip(
+        np.searchsorted(toplist_f0_edges, f0, side="right") - 1, 0, n_toplists - 1
+    )
+    grouped_f0_idxs = [
+        np.flatnonzero(toplist_idxs == toplist_idx) for toplist_idx in range(n_toplists)
+    ]
+    n_members = max(f0_idxs.size for f0_idxs in grouped_f0_idxs)
+    padded_f0_idxs = np.full((n_toplists, n_members), f0.size)
+    for toplist_idx, f0_idxs in enumerate(grouped_f0_idxs):
+        padded_f0_idxs[toplist_idx, : f0_idxs.size] = f0_idxs
+    return padded_f0_idxs
 
 
 @partial(jax.jit, static_argnames="n_top")

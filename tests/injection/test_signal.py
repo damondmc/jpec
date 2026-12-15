@@ -2,7 +2,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from signals import Case, search_data_harmonics, search_template_harmonics
+from signals import (
+    Case,
+    max_over_phase,
+    search_data_harmonics,
+    search_template_harmonics,
+)
 
 from jpec.constant import ARC_PAD_BINS, DAY
 from jpec.detector.sft import SFTData
@@ -16,7 +21,6 @@ from jpec.injection.signal import (
 from jpec.noise.floor import noise_floor
 from jpec.noise.gaussian import gaussian_noise_sft
 from jpec.params import Parameters
-from jpec.stat.matched_filter import max_over_phase
 from jpec.waveform.harmonics import harmonic_count, theta_sample_count
 from jpec.waveform.plane import amplitude_from_arc, arc_bin_offsets, plane_from_arc
 

@@ -198,8 +198,7 @@ class LatticeTiling:
         """
         if record.get("lattice") != "a5star":
             raise ValueError(
-                "the record is not an a5star lattice; "
-                "rerun jpec search-setup"
+                "the record is not an a5star lattice; rerun jpec search-setup"
             )
         prior = Prior(
             **{name: tuple(interval) for name, interval in record["prior"].items()}

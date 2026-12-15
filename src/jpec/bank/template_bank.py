@@ -257,9 +257,7 @@ class TemplateBank(NamedTuple):
         Returns:
             The indices, one per base omega^2 point.
         """
-        _, omega2_whole_steps = self._split_omega2_shift(
-            self.sky_lattice_idxs[sky_idx]
-        )
+        _, omega2_whole_steps = self._split_omega2_shift(self.sky_lattice_idxs[sky_idx])
         return self.omega2_lattice_idxs - omega2_whole_steps
 
     def depth_class(self, sky_idx: int) -> Int[np.ndarray, " n_period"]:
@@ -277,9 +275,7 @@ class TemplateBank(NamedTuple):
         )
         return depth_class
 
-    def f0_shift(
-        self, sky_idx: int
-    ) -> Float[np.ndarray, "n_period n_depth"]:
+    def f0_shift(self, sky_idx: int) -> Float[np.ndarray, "n_period n_depth"]:
         """How far one sky point moves each (period, depth)'s f0 grid [Hz].
 
         Args:
@@ -427,9 +423,8 @@ class TemplateBank(NamedTuple):
         depth_class, depth_whole_steps = self._split_depth_shift(
             sky_lattice_idxs=sky_lattice_idxs, period_lattice_idxs=period_lattice_idxs
         )
-        depth_lattice_idxs = (
-            self.modulation_depth_lattice_idxs[modulation_depth_idxs] - depth_whole_steps
-        )
+        depth_base_idxs = self.modulation_depth_lattice_idxs[modulation_depth_idxs]
+        depth_lattice_idxs = depth_base_idxs - depth_whole_steps
         f0_shift = self._f0_shift(
             sky_lattice_idxs=sky_lattice_idxs,
             period_lattice_idxs=period_lattice_idxs,

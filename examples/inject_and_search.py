@@ -18,7 +18,8 @@ from jpec.config import SearchLoopConfig
 from jpec.constant import DAY
 from jpec.detector.site import Detector, Observation, reference_epoch
 from jpec.engine.candidates import Candidate, Toplist
-from jpec.engine.data import SearchData, freq_band_edges
+from jpec.engine.data import SearchData
+from jpec.engine.layout import freq_band_edges
 from jpec.engine.loop import BandSearch
 from jpec.injection.signal import (
     Injection,

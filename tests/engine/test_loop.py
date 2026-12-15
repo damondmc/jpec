@@ -4,14 +4,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from signals import max_over_phase
 
 from jpec.bank.template_bank import TemplateBank
 from jpec.bank.tiling import LatticeTiling
 from jpec.config import SearchLoopConfig
 from jpec.constant import DAY
-from jpec.detector.doppler import solar_roemer_delay
 from jpec.detector.site import Detector, Observation, reference_epoch
-from jpec.engine.data import SearchData, freq_band_edges
+from jpec.engine.data import SearchData
+from jpec.engine.layout import freq_band_edges
 from jpec.engine.loop import BandSearch
 from jpec.engine.match import (
     matched_filter_grid,
@@ -21,7 +22,6 @@ from jpec.engine.match import (
 from jpec.noise.floor import noise_floor
 from jpec.noise.gaussian import gaussian_noise_sft
 from jpec.params import Prior
-from jpec.stat.matched_filter import max_over_phase
 from jpec.waveform.window import Window
 
 # the O4a start [GPS s], and the one sky point the small search is at [rad]
@@ -180,20 +180,19 @@ def top_template_list(band_search: BandSearch, sky_idxs=(0,)):
     return list(tops)
 
 
-def batch_data_harmonics(search_data, band_search, sky_idx, template_batch):
-    """`F[j, k]` of a template batch at one sky point, as the loop transforms it."""
+def batch_data_harmonics(band_search, sky_idx, template_batch):
+    """`F[j, k]` of a template batch at one sky point, as the loop reads it."""
     bank = band_search.layout.bank
+    weighted_excess_power = band_search.doppler_correct(sky_idx)[None]
     spectrum = band_search.modulation_spectrum(
-        band_search.doppler_correct(sky_idx)[None],
-        solar_roemer_delay(
-            search_data.position,
-            alpha=jnp.asarray(bank.alpha[[sky_idx]]),
-            delta=jnp.asarray(bank.delta[[sky_idx]]),
-        ),
+        weighted_excess_power=weighted_excess_power, sky_idxs=np.array([sky_idx])
     )
-    return band_search.transform(
-        spectrum, int(bank.omega2_class[sky_idx]), template_batch
-    )[0]
+    data_harmonics = band_search.data_harmonics(
+        spectrum=spectrum,
+        omega2_class=int(bank.omega2_class[sky_idx]),
+        template_batch=template_batch,
+    )
+    return data_harmonics[0]
 
 
 def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
@@ -202,7 +201,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
     Each template is built on its own at its shifted bin fraction and depth class,
     placed at its shifted bin in its f0 point's widened window.
     """
-    search_data, band_search = three_sky_search
+    _, band_search = three_sky_search
     layout = band_search.layout
     bank = layout.bank
     n_f0_bin_fractions = layout.f0_bin_fractions.size
@@ -215,10 +214,8 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
     batch_idx = 0
     template_batch = layout.template_batches[batch_idx]
     for sky_idx in range(bank.alpha.size):
-        data_harmonics = batch_data_harmonics(
-            search_data, band_search, sky_idx, template_batch
-        )
-        sky_shifts = band_search.sky_shifts(sky_idx)
+        data_harmonics = batch_data_harmonics(band_search, sky_idx, template_batch)
+        sky_shifts = band_search.layout.sky_shifts(sky_idx)
         max_statistic, phase_idxs = matched_filter_grid(
             data_harmonics=data_harmonics,
             placed_harmonics=band_search.placed_template_harmonics,
@@ -367,15 +364,14 @@ def test_harmonics_per_batch_leave_the_statistic_unchanged(small_search):
     """Each batch at its own harmonics scores as every batch at the layout's j_max."""
     _, band_search = small_search
     layout = band_search.layout
-    assert any(
-        batch.j_max < layout.j_max for batch in layout.template_batches
-    ), "every batch needs j_max, so there is nothing to cut"
+    assert any(batch.j_max < layout.j_max for batch in layout.template_batches), (
+        "every batch needs j_max, so there is nothing to cut"
+    )
 
     full_search = copy.copy(band_search)
     full_search.layout = layout._replace(
         template_batches=[
-            batch._replace(j_max=layout.j_max)
-            for batch in layout.template_batches
+            batch._replace(j_max=layout.j_max) for batch in layout.template_batches
         ]
     )
     per_batch = top_template_list(band_search)

@@ -56,9 +56,7 @@ def test_a5star_covers_at_radius_one():
     generator = a5star_generator()
     idxs = np.array(
         list(
-            itertools.product(
-                range(-N_COVERING_STEPS, N_COVERING_STEPS + 1), repeat=5
-            )
+            itertools.product(range(-N_COVERING_STEPS, N_COVERING_STEPS + 1), repeat=5)
         )
     )
     rng = np.random.default_rng(0)

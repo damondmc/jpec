@@ -1,10 +1,10 @@
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from signals import CASES, data_harmonics_at
+from signals import CASES, data_harmonics_at, harmonic_overlap
 
 from jpec.constant import ARC_PAD_BINS
-from jpec.stat.matched_filter import harmonic_overlap, statistic_over_phase
+from jpec.stat.matched_filter import statistic_over_phase
 from jpec.stat.null import (
     detection_threshold,
     false_alarm_probability,

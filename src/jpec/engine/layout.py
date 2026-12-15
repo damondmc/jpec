@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
-from jaxtyping import Array, Bool, Float, Int
+from jaxtyping import Array, Bool, Float, Int, Shaped
 
 from jpec.bank.template_bank import TemplateBank
 from jpec.constant import ARC_PAD_BINS, V_MAX
@@ -29,13 +29,31 @@ class TemplateBatch(NamedTuple):
         period_start_idx: First trial period of the batch.
         period_stop_idx: One past its last.
         modulation_depth_start_idx: First modulation depth of the window.
-        j_max: Highest harmonic the batch is transformed and matched with.
+        j_max: Highest harmonic the batch is read and matched with.
     """
 
     period_start_idx: int
     period_stop_idx: int
     modulation_depth_start_idx: int
     j_max: int
+
+
+class SkyShifts(NamedTuple):
+    """One sky point's grid shifts, depth classes and ap mask, per template batch.
+
+    Attributes:
+        whole_bin_shifts: Whole bins each (period, modulation depth) moves its f0
+            grid by.
+        f0_bin_fraction_shifts: Bin fractions each (period, modulation depth) moves
+            its f0 grid by, past the whole bins.
+        depth_classes: Depth class of each period.
+        ap_in_range: Whether each (period, modulation depth) has ap in its ap block.
+    """
+
+    whole_bin_shifts: Int[Array, "n_batch n_batch_period n_batch_depth"]
+    f0_bin_fraction_shifts: Int[Array, "n_batch n_batch_period n_batch_depth"]
+    depth_classes: Int[Array, "n_batch n_batch_period"]
+    ap_in_range: Bool[Array, "n_batch n_batch_period n_batch_depth"]
 
 
 class BankLayout(NamedTuple):
@@ -111,19 +129,66 @@ class BankLayout(NamedTuple):
             )
         return batches
 
-    @property
-    def batch_period_start_idxs(self) -> Int[np.ndarray, " n_batch"]:
-        """First trial period of each template batch."""
-        period_start_idxs = [batch.period_start_idx for batch in self.template_batches]
-        return np.array(period_start_idxs)
+    def batch_period_windows(
+        self,
+        values: Shaped[np.ndarray, "n_period n_col"],
+        *,
+        fill_value: int,
+    ) -> Shaped[np.ndarray, "n_batch n_batch_period n_col"]:
+        """Each template batch's run of `period_batch_size` periods of a table.
+
+        Args:
+            values: The table, one row per trial period.
+            fill_value: What the rows past the last trial period read.
+
+        Returns:
+            The runs, stacked.
+        """
+        n_periods, n_cols = values.shape
+        padded = np.full(
+            (n_periods + self.period_batch_size - 1, n_cols),
+            fill_value,
+            dtype=values.dtype,
+        )
+        padded[:n_periods] = values
+        windows = []
+        for batch in self.template_batches:
+            start_idx = batch.period_start_idx
+            windows.append(padded[start_idx : start_idx + self.period_batch_size])
+        period_windows = np.stack(windows)
+        return period_windows
+
+    def batch_windows(
+        self,
+        values: Shaped[np.ndarray, "n_period n_depth"],
+        *,
+        fill_value: int,
+    ) -> Shaped[np.ndarray, "n_batch n_batch_period n_batch_depth"]:
+        """Each template batch's periods and depth window of a (period, depth) table.
+
+        Args:
+            values: The table, one row per trial period and one column per
+                modulation depth.
+            fill_value: What the rows past the last trial period read.
+
+        Returns:
+            The windows, stacked.
+        """
+        period_windows = self.batch_period_windows(values, fill_value=fill_value)
+        windows = []
+        for batch_idx, batch in enumerate(self.template_batches):
+            start_idx = batch.modulation_depth_start_idx
+            depth_idxs = slice(start_idx, start_idx + self.n_batch_depths)
+            windows.append(period_windows[batch_idx, :, depth_idxs])
+        batch_windows = np.stack(windows)
+        return batch_windows
 
     @property
-    def batch_depth_start_idxs(self) -> Int[np.ndarray, " n_batch"]:
-        """First modulation depth of each template batch's window."""
-        depth_start_idxs = [
-            batch.modulation_depth_start_idx for batch in self.template_batches
-        ]
-        return np.array(depth_start_idxs)
+    def max_batch_j_max(self) -> int:
+        """Highest harmonic any template batch is read and matched with."""
+        batch_j_max = [batch.j_max for batch in self.template_batches]
+        highest_j_max = max(batch_j_max)
+        return highest_j_max
 
     def ap_in_range(
         self, omega2_class: int, depth_class: Int[np.ndarray, " n_period"]
@@ -154,6 +219,41 @@ class BankLayout(NamedTuple):
             ]
         return ap_in_range
 
+    def sky_shifts(self, sky_idx: int) -> SkyShifts:
+        """How one sky point moves the base grids.
+
+        Args:
+            sky_idx: Index of the sky point in the bank.
+
+        Returns:
+            The shifts, over every template batch.
+        """
+        bank = self.bank
+        n_f0_bin_fractions = self.f0_bin_fractions.size
+        # the f0 shift [Hz] counted in steps of 1 / n_f0_bin_fractions bin, rounded
+        # (one bin is 1 / tsft Hz): s // n_f0_bin_fractions whole bins and
+        # s % n_f0_bin_fractions bin fractions
+        f0_fraction_steps = np.rint(
+            bank.f0_shift(sky_idx) * bank.tsft * n_f0_bin_fractions
+        ).astype(np.int32)  # (n_period, n_depth)
+        batch_f0_fraction_steps = self.batch_windows(f0_fraction_steps, fill_value=0)
+        depth_class = bank.depth_class(sky_idx)  # (n_period,)
+        depth_class_windows = self.batch_period_windows(
+            depth_class.astype(np.int32)[:, None], fill_value=0
+        )
+        depth_classes = depth_class_windows[:, :, 0]
+        omega2_class = int(bank.omega2_class[sky_idx])
+        ap_in_range = self.ap_in_range(omega2_class, depth_class)
+        whole_bin_shifts = batch_f0_fraction_steps // n_f0_bin_fractions
+        f0_bin_fraction_shifts = batch_f0_fraction_steps % n_f0_bin_fractions
+        sky_shifts = SkyShifts(
+            whole_bin_shifts=jnp.asarray(whole_bin_shifts),
+            f0_bin_fraction_shifts=jnp.asarray(f0_bin_fraction_shifts),
+            depth_classes=jnp.asarray(depth_classes),
+            ap_in_range=jnp.asarray(ap_in_range),
+        )
+        return sky_shifts
+
 
 def split_periods(
     ap_in_range: Bool[np.ndarray, "n_period n_depth"],
@@ -167,7 +267,7 @@ def split_periods(
         ap_in_range: Whether each (period, modulation depth) lies in its ap block.
         ap_block_idxs: The ap block each period belongs to, ap block after ap block.
         depth_j_max: Highest harmonic each modulation depth's templates need.
-        batch_size: Number of trial periods per transform call.
+        batch_size: Number of trial periods per template batch.
 
     Returns:
         The batches that hold an in-range template, and the modulation depths every one
@@ -199,9 +299,7 @@ def split_periods(
                     j_max=j_max,
                 )
             )
-            n_batch_depths = max(
-                n_batch_depths, stop_idx - start_idx
-            )
+            n_batch_depths = max(n_batch_depths, stop_idx - start_idx)
     # every batch matches the widest batch's number of depths, so one that would run
     # past the last modulation depth starts lower
     max_start_idx = n_modulation_depths - n_batch_depths
@@ -265,76 +363,60 @@ def f0_groups(
     return group_f0_idxs, group_doppler_reference_idxs, group_f0_bin_fraction_idxs
 
 
-def f0_idxs_per_toplist(
-    f0: Float[np.ndarray, " n_f0"],
-    toplist_f0_edges: Float[np.ndarray, " n_toplist_edge"],
-) -> Int[np.ndarray, "n_toplist n_member"]:
-    """The f0 points of each toplist.
-
-    f0 outside the edges goes to the first or last toplist. Membership is by the base
-    f0 grid: a template's reported f0, its sky point's shift added, may lie up to one
-    f0 step above its base f0, and so past its toplist's high edge.
-
-    Args:
-        f0: Frequency of each base f0 point [Hz].
-        toplist_f0_edges: Edges of the toplists' f0 intervals [Hz], low to high.
-
-    Returns:
-        Index of each toplist's f0 points, in f0 order, padded with `n_f0`.
-    """
-    n_toplists = toplist_f0_edges.size - 1
-    # the toplist each f0 point goes to
-    toplist_idxs = np.clip(
-        np.searchsorted(toplist_f0_edges, f0, side="right") - 1, 0, n_toplists - 1
-    )
-    grouped_f0_idxs = [
-        np.flatnonzero(toplist_idxs == toplist_idx) for toplist_idx in range(n_toplists)
-    ]
-    n_members = max(f0_idxs.size for f0_idxs in grouped_f0_idxs)
-    padded_f0_idxs = np.full((n_toplists, n_members), f0.size)
-    for toplist_idx, f0_idxs in enumerate(grouped_f0_idxs):
-        padded_f0_idxs[toplist_idx, : f0_idxs.size] = f0_idxs
-    return padded_f0_idxs
-
-
-def doppler_reference_f0_width(
-    *, tsft: float, window: Window, doppler_mismatch: float
-) -> float:
-    """The f0 span one Doppler reference serves.
-
-        f0_width = 2 sqrt(mu_doppler / g_freq_bin) / (V_MAX tsft)
-
-    Args:
-        tsft: SFT length [s].
-        window: The window the SFTs were made with.
-        doppler_mismatch: Largest mismatch the offset from the reference may leave,
-            `mu_doppler`.
-
-    Returns:
-        The span [Hz], centred on the reference.
-    """
-    g_freq_bin = freq_bin_curvature(window)
-    return 2.0 * math.sqrt(doppler_mismatch / g_freq_bin) / (V_MAX * tsft)
-
-
 def doppler_reference_count(
     f0_width: float, *, tsft: float, window: Window, doppler_mismatch: float
 ) -> int:
     """Number of Doppler references needed to hold a bank's offsets to the mismatch.
 
+    Each reference serves the f0 span
+
+        f0_width_per_reference = 2 sqrt(mu_doppler / g_freq_bin) / (V_MAX tsft)
+
+    centred on it.
+
     Args:
         f0_width: Span of the bank's f0 points [Hz].
         tsft: SFT length [s].
         window: The window the SFTs were made with.
-        doppler_mismatch: Largest mismatch an offset from a reference may leave.
+        doppler_mismatch: Largest mismatch an offset from a reference may leave,
+            `mu_doppler`.
 
     Returns:
         The count, at least 1.
     """
-    f0_width_per_reference = doppler_reference_f0_width(
-        tsft=tsft, window=window, doppler_mismatch=doppler_mismatch
+    g_freq_bin = freq_bin_curvature(window)
+    f0_width_per_reference = (
+        2.0 * math.sqrt(doppler_mismatch / g_freq_bin) / (V_MAX * tsft)
     )
-    return max(1, math.ceil(f0_width / f0_width_per_reference))
+    n_doppler_refs = max(1, math.ceil(f0_width / f0_width_per_reference))
+    return n_doppler_refs
+
+
+def freq_band_edges(
+    f0_low: float, f0_high: float, *, max_modulation_depth: float, tsft: float
+) -> tuple[float, float]:
+    """The band a search over [f0_low, f0_high] reads, with Doppler shift and window.
+
+    Args:
+        f0_low: Lowest template f0 [Hz].
+        f0_high: Highest template f0, with its shift [Hz].
+        max_modulation_depth: Deepest template depth, with its shift [Hz].
+        tsft: SFT length [s].
+
+    Returns:
+        The band's low and high edge [Hz].
+    """
+    n_window_bins = arc_bin_offsets(
+        max_modulation_depth * tsft, pad_bins=ARC_PAD_BINS
+    ).shape[0]
+    n_doppler_bins = math.ceil(f0_high * V_MAX * tsft)
+    # a window of 2h + 1 bins runs h bins below its nearest bin and h + 1 from it up;
+    # the f0 shift is read in whole bins, up to one past f0_high
+    n_low_bins = n_doppler_bins + n_window_bins // 2
+    n_high_bins = n_doppler_bins + (n_window_bins - n_window_bins // 2) + 1
+    freq_low = f0_low - n_low_bins / tsft
+    freq_high = f0_high + n_high_bins / tsft
+    return freq_low, freq_high
 
 
 def bank_layout(
@@ -356,7 +438,7 @@ def bank_layout(
         n_band_bins: Number of bins the loaded band holds.
         n_f0_bin_fractions: Number of bin fractions across one bin the templates are
             built at.
-        period_batch_size: Number of trial periods per transform call.
+        period_batch_size: Number of trial periods per template batch.
         harmonic_fraction: Share of each modulation depth's harmonics matched.
         phase_mismatch: Largest mismatch the orbital phase grid may leave.
         doppler_mismatch: Largest mismatch an f0 point's offset from its Doppler
@@ -460,8 +542,7 @@ def bank_layout(
     # each depth's share of its harmonics at its deepest depth class, rounded up to
     # the step and at most j_max
     deepest_class_depth_bins = (
-        bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1))
-        * tsft
+        bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1)) * tsft
     )
     kept_depth_j_max = [
         math.ceil(round(harmonic_fraction * harmonic_count(float(depth_bins)), 9))
@@ -507,9 +588,7 @@ def bank_layout(
     # the same batch size
     omega = np.stack(
         [
-            np.pad(
-                bank.omega_at(omega2_class), (0, period_batch_size - 1), mode="edge"
-            )
+            np.pad(bank.omega_at(omega2_class), (0, period_batch_size - 1), mode="edge")
             for omega2_class in range(n_omega2_classes)
         ]
     )

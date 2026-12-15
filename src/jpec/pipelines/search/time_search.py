@@ -19,7 +19,6 @@ import numpy as np
 from jpec.bank.template_bank import TemplateBank
 from jpec.bank.tiling import LatticeTiling
 from jpec.config import SearchSetup, read_json
-from jpec.detector.doppler import solar_roemer_delay
 from jpec.engine.data import SearchData
 from jpec.engine.loop import BandSearch
 from jpec.pipelines.monitor import RunLogger
@@ -94,7 +93,7 @@ def run(args: argparse.Namespace) -> None:
     )[0]
     sky_batch_size = int(sky_idxs.size)
     omega2_class = int(bank.omega2_class[sky_idxs[0]])
-    sky_shifts = band_search.sky_shifts(int(sky_idxs[0]))
+    sky_shifts = layout.sky_shifts(int(sky_idxs[0]))
     n_period_batches = len(layout.template_batches)
     # every template of a batch
     period_depth_mask = jnp.ones((period_batch_size, n_batch_depths), dtype=bool)
@@ -107,23 +106,17 @@ def run(args: argparse.Namespace) -> None:
     )
     n_transformed_bins = int(weighted_excess_power.shape[-1])
 
-    solar_roemer_delays = solar_roemer_delay(
-        search_data.position,
-        alpha=jnp.asarray(bank.alpha[sky_idxs]),
-        delta=jnp.asarray(bank.delta[sky_idxs]),
-    )
-
     modulation_spectrum = partial(
         band_search.modulation_spectrum,
         weighted_excess_power=weighted_excess_power,
-        solar_roemer_delays=solar_roemer_delays,
+        sky_idxs=sky_idxs,
     )
     spectrum_seconds = mean_seconds(modulation_spectrum, repeats=args.repeats)
     spectrum = modulation_spectrum()
 
     n_templates = n_f0_points * period_batch_size * n_batch_depths
-    transform_seconds, match_seconds = [], []
-    transform_work = []
+    data_harmonics_seconds, match_seconds = [], []
+    data_harmonics_work = []
     # every match timed, at the batch's harmonics and at half of them: its seconds,
     # its overlap multiply-adds over the windows widened by n_pad, and its orbital
     # phases evaluated
@@ -134,14 +127,15 @@ def run(args: argparse.Namespace) -> None:
     timed_batch_idxs = np.unique(evenly_spaced.round().astype(int))
     for batch_idx in timed_batch_idxs.tolist():
         batch = layout.template_batches[batch_idx]
-        transform = partial(
-            band_search.transform,
+        data_harmonics = partial(
+            band_search.data_harmonics,
             spectrum=spectrum,
             omega2_class=omega2_class,
             template_batch=batch,
         )
-        transform_seconds.append(mean_seconds(transform, repeats=args.repeats))
-        batch_data_harmonics = transform()[0]
+        batch_seconds = mean_seconds(data_harmonics, repeats=args.repeats)
+        data_harmonics_seconds.append(batch_seconds)
+        batch_data_harmonics = data_harmonics()[0]
 
         # the match and the device-side cut to the top k, as the search runs them
         match = partial(
@@ -175,10 +169,8 @@ def run(args: argparse.Namespace) -> None:
                     n_templates * layout.n_phi,
                 ]
             )
-        # harmonics the transform reads off the spectrum at one sky point and reference
-        transform_work.append(
-            period_batch_size * batch.j_max * n_transformed_bins
-        )
+        # harmonics read off the spectrum at one sky point and reference
+        data_harmonics_work.append(period_batch_size * batch.j_max * n_transformed_bins)
 
     # seconds per call, and calls per sky point
     stages = {
@@ -190,8 +182,8 @@ def run(args: argparse.Namespace) -> None:
             spectrum_seconds / (sky_batch_size * n_doppler_refs),
             n_doppler_refs,
         ),
-        "transform": (
-            float(np.mean(transform_seconds)) / (sky_batch_size * n_doppler_refs),
+        "data harmonics": (
+            float(np.mean(data_harmonics_seconds)) / (sky_batch_size * n_doppler_refs),
             n_period_batches * n_doppler_refs,
         ),
         "match": (float(np.mean(match_seconds)), n_period_batches),
@@ -213,22 +205,22 @@ def run(args: argparse.Namespace) -> None:
     # correction at one reference, per spread SFT and time-grid cell of the modulation
     # spectrum per bin at one reference, per harmonic read off the spectrum at one
     # sky point and reference over the batches timed, and the match's two rates
-    harmonics_plan = band_search.harmonics_plan
-    spectrum_work = (search_data.n_sfts + harmonics_plan.n_fft) * n_transformed_bins
+    n_fft = band_search.modulation_grid.n_fft
+    spectrum_work = (search_data.n_sfts + n_fft) * n_transformed_bins
     rates = {
         "doppler_correction": stages["doppler correction"][0]
         / (search_data.n_sfts * search_data.n_band_bins),
         "modulation_spectrum": stages["modulation spectrum"][0] / spectrum_work,
-        "data_harmonics": sum(transform_seconds)
+        "data_harmonics": sum(data_harmonics_seconds)
         / (sky_batch_size * n_doppler_refs)
-        / sum(transform_work),
+        / sum(data_harmonics_work),
         "match": float(match_rate),
         "phase_maximum": float(phase_maximum_rate),
     }
 
     run_logger.info(
         f"{n_f0_points} f0 points, {n_period_batches} period batches of "
-        f"{period_batch_size}, {sky_batch_size} sky points per transform, "
+        f"{period_batch_size}, {sky_batch_size} sky points per sky batch, "
         f"{n_batch_depths} modulation depths per batch, j_max {j_max}, "
         f"{n_window_bins} window bins + {layout.n_pad} for the f0 shifts, "
         f"{search_data.n_band_bins} band bins, {n_transformed_bins} transformed, "

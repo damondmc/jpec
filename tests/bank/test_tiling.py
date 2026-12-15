@@ -70,9 +70,7 @@ def bank(tiling: LatticeTiling, observation: Observation) -> TemplateBank:
     )
 
 
-def test_curvatures_are_the_top_of_the_box(
-    tiling: LatticeTiling, bank: TemplateBank
-):
+def test_curvatures_are_the_top_of_the_box(tiling: LatticeTiling, bank: TemplateBank):
     """The bank's steps are the A5* diagonal under the top of the box's curvatures.
 
     Each ap block's omega^2 curvature scales as ap^2.
@@ -102,9 +100,7 @@ def test_record_round_trips(tiling: LatticeTiling):
     assert LatticeTiling.from_dict(record) == tiling
 
 
-def test_a_point_sky_gives_the_point(
-    tiling: LatticeTiling, observation: Observation
-):
+def test_a_point_sky_gives_the_point(tiling: LatticeTiling, observation: Observation):
     """A point sky gives that point alone, at the lattice's sky origin."""
     point_tiling = replace(
         tiling, prior=BOX._replace(alpha=(1.2, 1.2), delta=(0.3, 0.3))
@@ -226,8 +222,7 @@ def test_every_template_is_a_lattice_point(
             for axis in (2, 1, 0):
                 idxs[axis] = (
                     offset[axis]
-                    - block_generator[axis, axis + 1 : 3]
-                    @ np.rint(idxs[axis + 1 :])
+                    - block_generator[axis, axis + 1 : 3] @ np.rint(idxs[axis + 1 :])
                     - block_generator[axis, 3:] @ sky_lattice_idxs
                 ) / block_generator[axis, axis]
             np.testing.assert_allclose(idxs, np.rint(idxs), atol=1e-6)

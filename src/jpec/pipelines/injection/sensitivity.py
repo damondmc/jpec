@@ -25,10 +25,7 @@ from jpec.injection.makefakedata import (
     makefakedata_sft_data,
 )
 from jpec.injection.population import draw_injections
-from jpec.injection.signal import (
-    sft_with_simulated_signal,
-    simulated_signal_sft_data,
-)
+from jpec.injection.signal import simulated_signal_sft_data
 from jpec.pipelines.monitor import RunLogger
 from jpec.stat.efficiency import fit_efficiency
 
@@ -116,23 +113,23 @@ def measure_sensitivity_depth(
     noise_sfts = []
     for sft in search_data.sfts:
         noise_sfts.append(replace(sft, sft_data=jnp.asarray(sft.sft_data)))
+    noise_data = SearchData(
+        noise_sfts, floor=search_data.floor, t_ref=search_data.t_ref
+    )
     # noise + h0 x signal over the loaded band, its floor taken before the injection,
     # then the bank's templates around the source, the top in-range one kept
     top_statistic = np.full(len(injections), -np.inf)
     for injection_idx, (injection, injection_h0) in enumerate(
         zip(injections, h0, strict=True)
     ):
-        injected_sfts = []
+        unit_injection_sfts = []
         for noise_sft in noise_sfts:
             unit_injection_sft = signal_sft_data(
                 noise_sft, injection, t_ref=search_data.t_ref
             )
-            injected_sft = sft_with_simulated_signal(
-                noise_sft, unit_injection_sft, h0=float(injection_h0)
-            )
-            injected_sfts.append(injected_sft)
-        band_search.search_data = SearchData(
-            injected_sfts, floor=search_data.floor, t_ref=search_data.t_ref
+            unit_injection_sfts.append(unit_injection_sft)
+        band_search.search_data = noise_data.with_injection(
+            unit_injection_sfts, h0=float(injection_h0)
         )
         template_mask = bank.templates_around(
             tiling,

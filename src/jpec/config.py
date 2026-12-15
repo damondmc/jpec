@@ -105,9 +105,9 @@ class SearchLoopConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # sky points per transform call, each with its own basis
+    # sky points transformed at once
     sky_batch_size: int = Field(default=1, ge=1)
-    # trial periods per transform
+    # trial periods per template batch
     period_batch_size: int = Field(default=16, ge=1)
     # f0 points matched at once
     f0_batch_size: int = Field(default=32, ge=1)

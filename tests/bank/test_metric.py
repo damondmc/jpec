@@ -2,7 +2,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from signals import DAY, Case, search_data_harmonics, search_template_harmonics
+from signals import (
+    Case,
+    max_over_phase,
+    search_data_harmonics,
+    search_template_harmonics,
+)
 
 from jpec.bank.metric import physical_metric, project_out
 from jpec.constant import V_MAX
@@ -15,7 +20,6 @@ from jpec.injection.signal import (
 )
 from jpec.noise.gaussian import gaussian_noise_sft
 from jpec.params import Parameters
-from jpec.stat.matched_filter import max_over_phase
 from jpec.waveform.harmonics import harmonic_count
 from jpec.waveform.window import freq_bin_curvature
 
@@ -131,10 +135,10 @@ def closed_orbits(case: Case) -> ObservedSignal:
     return observed_signal(case, N_ORBIT * float(case.parameters.period))
 
 
-def test_projection_is_epoch_invariant(case: Case):
+def test_projection_is_epoch_invariant(closed_orbits: ObservedSignal):
     """Maximizing over phi_b cannot depend on where phi_b is quoted."""
-    observed = observed_signal(case, 60.0 * DAY)
-    omega = float(case.parameters.omega)
+    observed = closed_orbits
+    omega = float(observed.parameters.omega)
     shift = float(observed.times[0])
     at_start = observed.parameters._replace(
         phi_b=observed.parameters.phi_b - omega * shift
