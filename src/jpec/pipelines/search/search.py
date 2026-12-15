@@ -58,8 +58,10 @@ def search_job(
     toplist_f0_edges = np.asarray(setup.toplist_f0_edges(job_setup))
     band_search = BandSearch(
         bank,
-        search_data,
         search_loop_config,
+        freq_low=search_data.freq_low,
+        n_band=search_data.n_band,
+        times=search_data.times,
         n_top=setup.n_toplist,
         toplist_f0_edges=toplist_f0_edges,
     )
@@ -83,7 +85,9 @@ def search_job(
     for sky_idxs in layout.sky_batches(
         search_loop_config.sky_batch_size, template_mask.sky_mask
     ):
-        for top in band_search.search_sky_batch(sky_idxs, template_mask=template_mask):
+        for top in band_search.search_sky_batch(
+            search_data, sky_idxs, template_mask=template_mask
+        ):
             run_logger.progress(n_sky_points_done)
             toplists[top.toplist_idx].add_top(top)
         n_sky_points_done += sky_idxs.size

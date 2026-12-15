@@ -423,7 +423,7 @@ def bank_layout(
     bank: TemplateBank,
     *,
     freq_low: float,
-    n_band_bins: int,
+    n_band: int,
     n_f0_bin_fractions: int,
     period_batch_size: int,
     harmonic_fraction: float,
@@ -435,7 +435,7 @@ def bank_layout(
     Args:
         bank: The template bank to lay out.
         freq_low: First frequency of the loaded band [Hz].
-        n_band_bins: Number of bins the loaded band holds.
+        n_band: Number of bins the loaded band holds.
         n_f0_bin_fractions: Number of bin fractions across one bin the templates are
             built at.
         period_batch_size: Number of trial periods per template batch.
@@ -472,7 +472,7 @@ def bank_layout(
     # off the band instead of failing
     if (
         band_window_start_idxs.min() < 0
-        or band_window_start_idxs.max() + n_window_bins + n_pad > n_band_bins
+        or band_window_start_idxs.max() + n_window_bins + n_pad > n_band
     ):
         windows_low = freq_low + band_window_start_idxs.min() / tsft
         windows_high = (
@@ -480,7 +480,7 @@ def bank_layout(
         )
         raise ValueError(
             f"the bank's windows [{windows_low:.5f}, {windows_high:.5f}] Hz are not "
-            f"in the data [{freq_low:.5f}, {freq_low + n_band_bins / tsft:.5f}] Hz"
+            f"in the data [{freq_low:.5f}, {freq_low + n_band / tsft:.5f}] Hz"
         )
     # Doppler references at the centres of equal pieces of the f0 range; each f0 point
     # takes the nearest
@@ -518,7 +518,7 @@ def bank_layout(
     )
     transformed_start_idxs = np.array(
         [
-            min(int(starts.min()), n_band_bins - n_transformed_bins)
+            min(int(starts.min()), n_band - n_transformed_bins)
             for starts in starts_per_reference
         ]
     )

@@ -17,9 +17,9 @@ def h1(times):
     return Detector("H1").velocity(times)
 
 
-def test_untested_detectors_warn():
-    with pytest.warns(UserWarning, match="is not supported"):
-        Detector("V1")
+def test_unsupported_detectors_raise():
+    with pytest.raises(ValueError, match="is not a supported detector"):
+        Detector("X1")
 
 
 def test_velocity_is_one_vector_per_time(times, h1):

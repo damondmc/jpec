@@ -65,7 +65,7 @@ def noise(timestamps, *, seed: int, sqrt_sn: float) -> SFTData:
         Detector("H1"),
         key=jax.random.key(seed),
         freq_low=FREQ_LOW,
-        n_band_bins=N_BAND_BINS,
+        n_band=N_BAND_BINS,
         tsft=TSFT,
         sqrt_sn=sqrt_sn,
     )

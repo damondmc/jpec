@@ -62,7 +62,7 @@ class ObservedSignal:
             Detector("H1"),
             key=jax.random.key(0),
             freq_low=float(parameters.f0) - margin / case.tsft,
-            n_band_bins=2 * margin + 1,
+            n_band=2 * margin + 1,
             tsft=case.tsft,
             sqrt_sn=0.0,
             window=case.window,

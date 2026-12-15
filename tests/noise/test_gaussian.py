@@ -16,7 +16,7 @@ def test_sqrt_sn_is_recovered_from_the_power():
         Detector("H1"),
         key=jax.random.key(0),
         freq_low=100.0,
-        n_band_bins=512,
+        n_band=512,
         tsft=tsft,
         sqrt_sn=sqrt_sn,
     )

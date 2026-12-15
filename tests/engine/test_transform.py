@@ -161,7 +161,7 @@ def noisy_sfts(case: Case) -> SFTData:
         Detector("H1"),
         key=jax.random.key(0),
         freq_low=freq_low,
-        n_band_bins=N_SAMPLES,
+        n_band=N_SAMPLES,
         tsft=case.tsft,
         sqrt_sn=NOISE_SIGMA / np.sqrt(case.tsft / 4.0),
         window=Window(kind="tukey", beta=TUKEY_BETA),

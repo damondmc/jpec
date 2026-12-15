@@ -1,5 +1,6 @@
 """The band one job searches: its width, its SFTs on the device, and its epoch."""
 
+from dataclasses import replace
 from functools import cached_property
 
 import jax.numpy as jnp
@@ -13,29 +14,54 @@ from jpec.noise.floor import noise_floor
 
 
 class SearchData:
-    """What one job searches on: the band on the device and its templates' epoch."""
+    """What one job searches on: the band on the device and its templates' epoch.
+
+    Attributes:
+        sfts: The SFTs of each detector, by detector name.
+        floor: Mean noise power in each SFT and bin, by detector name.
+        t_ref: Epoch `phi_b` is quoted at, absolute GPS [s].
+        tsft: SFT length [s].
+        freq_low: Frequency of the band's first bin [Hz].
+        n_band: Number of frequency bins loaded.
+        strain_unit: Strain x s per unit of the SFT amplitudes.
+        window: The window the SFTs were made with.
+        velocity: Detector velocity `v/c` at each SFT, the detectors concatenated
+            in the order of `sfts`.
+        times: SFT midpoints from `t_ref` [s], concatenated the same way.
+        position: Detector position `r/c` at each SFT [s], concatenated the same
+            way.
+    """
 
     def __init__(
         self,
-        sfts: list[SFTData],
+        sfts: dict[str, SFTData],
         *,
-        floor: list[Float[Array, "n_sft n_band"]],
+        floor: dict[str, Float[Array, "n_sft n_band"]],
         t_ref: float,
     ) -> None:
-        """Hold the band's SFTs and floor; velocities and positions go on the device.
+        """Hold the band's SFTs and floor, with the SFTs' times and geometry.
 
         Args:
-            sfts: The SFTs per detector, scaled.
-            floor: Mean noise power in each SFT and bin, per detector.
+            sfts: The SFTs of each detector, by detector name, scaled.
+            floor: Mean noise power in each SFT and bin, by detector name.
             t_ref: Epoch `phi_b` is quoted at, absolute GPS [s].
         """
         self.sfts = sfts
         self.floor = floor
         self.t_ref = t_ref
-        self.velocity_per_detector = [jnp.asarray(sft.velocity) for sft in sfts]
-        self.velocity = np.concatenate([sft.velocity for sft in sfts])
-        self.times = np.concatenate([sft.timestamps_midpoints for sft in sfts]) - t_ref
-        self.position = jnp.asarray(np.concatenate([sft.position for sft in sfts]))
+        detector_sfts = list(sfts.values())
+        # the same for every detector
+        self.tsft = detector_sfts[0].tsft
+        self.freq_low = detector_sfts[0].freq_low
+        self.n_band = detector_sfts[0].sft_data.shape[1]
+        self.strain_unit = detector_sfts[0].strain_unit
+        self.window = detector_sfts[0].window
+        self.velocity = np.concatenate([sft.velocity for sft in detector_sfts])
+        midpoints = np.concatenate([sft.timestamps_midpoints for sft in detector_sfts])
+        self.times = midpoints - t_ref
+        self.position = jnp.asarray(
+            np.concatenate([sft.position for sft in detector_sfts])
+        )
 
     @classmethod
     def load(
@@ -61,7 +87,7 @@ class SearchData:
         Returns:
             The band, ready to search.
         """
-        sfts = load_sft_data(
+        loaded_sfts = load_sft_data(
             files,
             freq_low,
             freq_high,
@@ -70,15 +96,16 @@ class SearchData:
             detectors=data_setup.detectors,
             n_sfts=data_setup.n_sfts,
         )
-        floor = [
-            noise_floor(
+        sfts, floor = {}, {}
+        for sft in loaded_sfts:
+            sfts[sft.detector.name] = sft
+            floor[sft.detector.name] = noise_floor(
                 jnp.asarray(sft.sft_power),
                 width=floor_width,
                 batch_size=floor_batch_size,
             )
-            for sft in sfts
-        ]
-        return cls(sfts, floor=floor, t_ref=data_setup.t_ref)
+        search_data = cls(sfts, floor=floor, t_ref=data_setup.t_ref)
+        return search_data
 
     def subband(self, freq_low: float, freq_high: float) -> "SearchData":
         """A narrower band of this one, its SFTs and floor cut together.
@@ -92,20 +119,31 @@ class SearchData:
         """
         start_idx = int(round((freq_low - self.freq_low) * self.tsft))
         stop_idx = int(round((freq_high - self.freq_low) * self.tsft))
-        if start_idx < 0 or stop_idx > self.n_band_bins:
+        if start_idx < 0 or stop_idx > self.n_band:
             raise ValueError(
                 f"[{freq_low:.5f}, {freq_high:.5f}] Hz is not in the data "
                 f"[{self.freq_low:.5f}, "
-                f"{self.freq_low + self.n_band_bins / self.tsft:.5f}] Hz"
+                f"{self.freq_low + self.n_band / self.tsft:.5f}] Hz"
             )
         bin_idxs = slice(start_idx, stop_idx)
-        sfts = [sft.subband(bin_idxs) for sft in self.sfts]
-        floor = [floor_per_detector[:, bin_idxs] for floor_per_detector in self.floor]
-        return SearchData(sfts, floor=floor, t_ref=self.t_ref)
+        sfts, floor = {}, {}
+        for name, sft in self.sfts.items():
+            sfts[name] = sft.subband(bin_idxs)
+            floor[name] = self.floor[name][:, bin_idxs]
+        search_data = SearchData(sfts, floor=floor, t_ref=self.t_ref)
+        return search_data
+
+    def on_device(self) -> "SearchData":
+        """This band with its SFT amplitudes held on the device."""
+        sfts = {}
+        for name, sft in self.sfts.items():
+            sfts[name] = replace(sft, sft_data=jnp.asarray(sft.sft_data))
+        search_data = SearchData(sfts, floor=self.floor, t_ref=self.t_ref)
+        return search_data
 
     def with_injection(
         self,
-        unit_injection_sfts: list[Complex[Array, "n_sft n_band"]],
+        unit_injection_sfts: dict[str, Complex[Array, "n_sft n_band"]],
         *,
         h0: float,
     ) -> "SearchData":
@@ -113,87 +151,78 @@ class SearchData:
 
         Args:
             unit_injection_sfts: The signal at unit amplitude on this band's bins
-                and SFT times, per detector, in strain x s.
+                and SFT times, by detector name, in strain x s.
             h0: Strain amplitude.
 
         Returns:
             The injected SFTs with this band's floor and epoch.
         """
-        injected_sfts = []
-        for sft, unit_injection_sft in zip(self.sfts, unit_injection_sfts, strict=True):
-            injected_sft = sft_with_simulated_signal(sft, unit_injection_sft, h0=h0)
-            injected_sfts.append(injected_sft)
+        injected_sfts = {}
+        for name, sft in self.sfts.items():
+            injected_sfts[name] = sft_with_simulated_signal(
+                sft, unit_injection_sfts[name], h0=h0
+            )
         search_data = SearchData(injected_sfts, floor=self.floor, t_ref=self.t_ref)
         return search_data
 
     @cached_property
-    def sft_time_series(self) -> list[Complex[Array, "n_sft n_band"]]:
-        """Inverse FFT of each SFT's band, per detector."""
-        return [jnp.fft.ifft(jnp.asarray(sft.sft_data), axis=-1) for sft in self.sfts]
+    def sft_time_series(self) -> dict[str, Complex[Array, "n_sft n_band"]]:
+        """Inverse FFT of each SFT's band, by detector name."""
+        time_series = {}
+        for name, sft in self.sfts.items():
+            time_series[name] = jnp.fft.ifft(jnp.asarray(sft.sft_data), axis=-1)
+        return time_series
 
     @cached_property
-    def mean_power(self) -> list[Float[Array, " n_band"]]:
-        """Floor-normalized power averaged over the SFTs, per detector."""
-        return [
-            jnp.mean(jnp.asarray(sft.sft_power) / floor_per_detector, axis=0)
-            for sft, floor_per_detector in zip(self.sfts, self.floor, strict=True)
-        ]
+    def mean_power(self) -> dict[str, Float[Array, " n_band"]]:
+        """Floor-normalized power averaged over the SFTs, by detector name."""
+        mean_power = {}
+        for name, sft in self.sfts.items():
+            normalized_power = jnp.asarray(sft.sft_power) / self.floor[name]
+            mean_power[name] = jnp.mean(normalized_power, axis=0)
+        return mean_power
 
     @cached_property
-    def sft_noise_level(self) -> Float[np.ndarray, " n_sft"]:
-        """Each SFT's floor averaged over the frequency band, detectors concatenated."""
-        return np.concatenate(
-            [
-                np.asarray(jnp.mean(floor_per_detector, axis=1))
-                for floor_per_detector in self.floor
-            ]
-        )
+    def sft_noise_level(self) -> dict[str, Float[np.ndarray, " n_sft"]]:
+        """Each SFT's floor averaged over the frequency band, by detector name."""
+        noise_level = {}
+        for name, floor in self.floor.items():
+            noise_level[name] = np.asarray(jnp.mean(floor, axis=1))
+        return noise_level
 
-    def sft_weights(self, alpha: float, delta: float) -> Float[Array, " n_sft"]:
+    def sft_weights(
+        self, alpha: float, delta: float
+    ) -> dict[str, Float[Array, " n_sft"]]:
         """The weight each SFT takes toward a sky position, of unit mean square.
 
             w[n] proportional to (F_plus[n]^2 + F_cross[n]^2) / noise_level[n],
-            scaled to <w^2>_n = 1
+            scaled to <w^2>_n = 1 over the SFTs of every detector
 
         Args:
             alpha: Right ascension [rad].
             delta: Declination [rad].
 
         Returns:
-            The weight per SFT, the detectors concatenated, in the floor's dtype.
+            The weight per SFT, by detector name, in the floor's dtype.
         """
-        antenna_power = np.concatenate(
-            [
-                sft.detector.antenna_power(
-                    sft.timestamps_midpoints, alpha=alpha, delta=delta
-                )
-                for sft in self.sfts
-            ]
-        )
-        weights = antenna_power / self.sft_noise_level
-        return jnp.asarray(
-            weights / np.sqrt(np.mean(weights**2)), dtype=self.floor[0].dtype
-        )
-
-    @property
-    def tsft(self) -> float:
-        """SFT length [s]."""
-        return self.sfts[0].tsft
-
-    @property
-    def freq_low(self) -> float:
-        """Frequency of the band's first bin [Hz]."""
-        return self.sfts[0].freq_low
+        weights = {}
+        for name, sft in self.sfts.items():
+            antenna_power = sft.detector.antenna_power(
+                sft.timestamps_midpoints, alpha=alpha, delta=delta
+            )
+            weights[name] = antenna_power / self.sft_noise_level[name]
+        mean_square = np.mean(np.concatenate(list(weights.values())) ** 2)
+        sft_weights = {}
+        for name, detector_weights in weights.items():
+            sft_weights[name] = jnp.asarray(
+                detector_weights / np.sqrt(mean_square), dtype=self.floor[name].dtype
+            )
+        return sft_weights
 
     @property
     def n_sfts(self) -> int:
         """Number of SFTs over every detector."""
-        return int(sum(sft.n_sfts for sft in self.sfts))
-
-    @property
-    def n_band_bins(self) -> int:
-        """Number of frequency bins loaded."""
-        return self.sfts[0].sft_data.shape[1]
+        return int(sum(sft.n_sfts for sft in self.sfts.values()))
 
     @property
     def sqrt_sn(self) -> float:
@@ -206,7 +235,7 @@ class SearchData:
         2|X|^2 = Sn tsft, so P / tsft is Sn in units of strain_unit^2.
         """
         per_sft = jnp.concatenate(
-            [jnp.mean(floor_per_detector, axis=1) for floor_per_detector in self.floor]
+            [jnp.mean(floor, axis=1) for floor in self.floor.values()]
         )
         mean_power = float(1.0 / jnp.mean(1.0 / per_sft))
-        return float(np.sqrt(mean_power / self.tsft)) * self.sfts[0].strain_unit
+        return float(np.sqrt(mean_power / self.tsft)) * self.strain_unit

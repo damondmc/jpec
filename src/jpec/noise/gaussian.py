@@ -19,7 +19,7 @@ def gaussian_noise_series_sft(
     *,
     key: PRNGKeyArray,
     freq_low: float,
-    n_band_bins: int,
+    n_band: int,
     tsft: float,
     sqrt_sn: float,
     window: Window,
@@ -34,7 +34,7 @@ def gaussian_noise_series_sft(
         detector: The interferometer the SFTs belong to.
         key: PRNG key.
         freq_low: Start frequency of the first frequency bin [Hz].
-        n_band_bins: Number of frequency bins per SFT.
+        n_band: Number of frequency bins per SFT.
         tsft: SFT length [s].
         sqrt_sn: Amplitude spectral density of the strain, flat over the band
             [1/sqrt(Hz)].
@@ -49,7 +49,7 @@ def gaussian_noise_series_sft(
     # the band as a complex baseband about its middle bin, sampled at rate: the SFT
     # bin m from the middle is bin m of the DFT of the windowed baseband segment
     n_samples_per_sft = int(round(tsft * rate))
-    middle_bin_offsets = np.arange(n_band_bins) - n_band_bins // 2
+    middle_bin_offsets = np.arange(n_band) - n_band // 2
     window_samples = np.asarray(window.samples(n_samples_per_sft))
     # E|X|^2 = Sn tsft / 2 for the unit-variance series after the window and the
     # 1 / rate of the DFT; in float64 on the host, since Sn ~ 1e-46 underflows float32
@@ -92,7 +92,7 @@ def gaussian_noise_sft(
     *,
     key: PRNGKeyArray,
     freq_low: float,
-    n_band_bins: int,
+    n_band: int,
     tsft: float,
     sqrt_sn: float,
     window: Window = Window(),
@@ -106,7 +106,7 @@ def gaussian_noise_sft(
         detector: The interferometer the SFTs belong to.
         key: PRNG key.
         freq_low: Start frequency of the first frequency bin [Hz].
-        n_band_bins: Number of frequency bins per SFT.
+        n_band: Number of frequency bins per SFT.
         tsft: SFT length [s].
         sqrt_sn: Amplitude spectral density of the strain, flat over the band
             [1/sqrt(Hz)].
@@ -116,7 +116,7 @@ def gaussian_noise_sft(
         SFTs whose amplitudes are independent circular Gaussians.
     """
     sigma = sqrt_sn * jnp.sqrt(tsft / 4.0)
-    real, imag = jax.random.normal(key, (2, timestamps.size, n_band_bins))
+    real, imag = jax.random.normal(key, (2, timestamps.size, n_band))
     sft_data = sigma * (real + 1j * imag)
     return SFTData(
         detector=detector,

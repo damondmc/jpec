@@ -1,6 +1,5 @@
 """Detectors: velocity and position from the ephemeris, the epoch, and the SFT times."""
 
-import warnings
 from collections.abc import Mapping
 from functools import cache
 from typing import Any
@@ -71,18 +70,25 @@ def _sidereal_times(timestamps: bytes) -> Float[np.ndarray, " n_time"]:
     return sidereal_times
 
 
+# names of the detectors supported
+DETECTOR_NAMES = ("H1", "L1", "V1", "K1")
+
+
 class Detector:
     """One interferometer: where it sits and how it moves."""
 
     def __init__(self, name: str) -> None:
-        """Take the detector's name, warning when it is not H1 or L1.
+        """Take the detector's name.
 
         Args:
-            name: Detector name, `"H1"` or `"L1"`.
+            name: Detector name, one of `DETECTOR_NAMES`.
+
+        Raises:
+            ValueError: If the name is not one of `DETECTOR_NAMES`.
         """
-        if name not in ("H1", "L1"):
-            warnings.warn(
-                f'{name!r} is not supported; only "H1", "L1" are', stacklevel=2
+        if name not in DETECTOR_NAMES:
+            raise ValueError(
+                f"{name!r} is not a supported detector; these are: {DETECTOR_NAMES}"
             )
         self.name = name
         self.site: Any = lal.cached_detector_by_prefix[name]

@@ -63,7 +63,7 @@ def noise_floor(
         sft_power: Observed power plane.
         width: Running-median window in bins, odd.
         batch_size: Number of SFTs whose windows are sorted at once; memory is
-            `batch_size * n_band_bins * width`.
+            `batch_size * n_band * width`.
 
     Returns:
         Estimated mean noise power, same shape as `sft_power`.

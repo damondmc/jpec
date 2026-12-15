@@ -90,15 +90,17 @@ def band_search_on(
     doppler_mismatch: float = SearchLoopConfig().doppler_mismatch,
     toplist_f0_edges: np.ndarray = ONE_TOPLIST_F0_EDGES,
 ) -> BandSearch:
-    """A bank searched on the small search's band."""
+    """A bank laid out on the small search's band."""
     return BandSearch(
         bank,
-        search_data,
         SearchLoopConfig(
             period_batch_size=PERIOD_BATCH_SIZE,
             f0_batch_size=F0_BATCH_SIZE,
             doppler_mismatch=doppler_mismatch,
         ),
+        freq_low=search_data.freq_low,
+        n_band=search_data.n_band,
+        times=search_data.times,
         n_top=N_TOP,
         toplist_f0_edges=toplist_f0_edges,
     )
@@ -147,7 +149,7 @@ def small_search():
         Detector("H1"),
         key=jax.random.key(0),
         freq_low=freq_low,
-        n_band_bins=round((freq_high - freq_low) * tsft),
+        n_band=round((freq_high - freq_low) * tsft),
         tsft=tsft,
         sqrt_sn=1.0,
         window=window,
@@ -157,7 +159,8 @@ def small_search():
         width=search_loop_config.floor_width,
         batch_size=search_loop_config.floor_batch_size,
     )
-    search_data = SearchData([sft], floor=[floor], t_ref=t_ref)
+    name = sft.detector.name
+    search_data = SearchData({name: sft}, floor={name: floor}, t_ref=t_ref)
     return search_data, band_search_on(search_data, bank)
 
 
@@ -173,20 +176,24 @@ def three_sky_search(small_search):
     return search_data, band_search_on(search_data, three_sky_bank)
 
 
-def top_template_list(band_search: BandSearch, sky_idxs=(0,)):
+def top_template_list(
+    band_search: BandSearch, search_data: SearchData, sky_idxs=(0,)
+):
     template_mask = band_search.layout.bank.all_templates()
     tops = band_search.search_sky_batch(
-        np.asarray(sky_idxs), template_mask=template_mask
+        search_data, np.asarray(sky_idxs), template_mask=template_mask
     )
     return list(tops)
 
 
-def batch_data_harmonics(band_search, sky_idx, template_batch):
+def batch_data_harmonics(band_search, search_data, sky_idx, template_batch):
     """`F[j, k]` of a template batch at one sky point, as the loop reads it."""
     bank = band_search.layout.bank
-    weighted_excess_power = band_search.doppler_correct(sky_idx)[None]
+    weighted_excess_power = band_search.doppler_correct(search_data, sky_idx)[None]
     spectrum = band_search.modulation_spectrum(
-        weighted_excess_power=weighted_excess_power, sky_idxs=np.array([sky_idx])
+        weighted_excess_power=weighted_excess_power,
+        sky_idxs=np.array([sky_idx]),
+        position=search_data.position,
     )
     data_harmonics = band_search.data_harmonics(
         spectrum=spectrum,
@@ -202,7 +209,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
     Each template is built on its own at its shifted bin fraction and depth class,
     placed at its shifted bin in its f0 point's widened window.
     """
-    _, band_search = three_sky_search
+    search_data, band_search = three_sky_search
     layout = band_search.layout
     bank = layout.bank
     n_f0_bin_fractions = layout.f0_bin_fractions.size
@@ -215,7 +222,9 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
     batch_idx = 0
     template_batch = layout.template_batches[batch_idx]
     for sky_idx in range(bank.alpha.size):
-        data_harmonics = batch_data_harmonics(band_search, sky_idx, template_batch)
+        data_harmonics = batch_data_harmonics(
+            band_search, search_data, sky_idx, template_batch
+        )
         sky_shifts = band_search.layout.sky_shifts(sky_idx)
         max_statistic, phase_idxs = matched_filter_grid(
             data_harmonics=data_harmonics,
@@ -321,8 +330,8 @@ def test_toplists_hold_the_single_toplists_templates_per_f0_interval(small_searc
         band_search.layout.bank,
         toplist_f0_edges=np.array([-np.inf, middle_f0, np.inf]),
     )
-    split = top_template_list(split_search)
-    single = top_template_list(band_search)
+    split = top_template_list(split_search, search_data)
+    single = top_template_list(band_search, search_data)
     assert len(split) == 2 * len(single)
     for single_grid, low_grid, high_grid in zip(single, split[::2], split[1::2]):
         assert (low_grid.toplist_idx, high_grid.toplist_idx) == (0, 1)
@@ -349,11 +358,11 @@ def test_toplists_hold_the_single_toplists_templates_per_f0_interval(small_searc
 
 def test_a_sky_batch_scores_as_each_sky_point_alone(three_sky_search):
     """Sky points transformed together score as each one transformed on its own."""
-    _, band_search = three_sky_search
+    search_data, band_search = three_sky_search
     assert np.unique(band_search.layout.bank.omega2_class).size == 1
-    batched = top_template_list(band_search, sky_idxs=range(3))
+    batched = top_template_list(band_search, search_data, sky_idxs=range(3))
     for sky_idx in range(3):
-        alone = top_template_list(band_search, sky_idxs=[sky_idx])
+        alone = top_template_list(band_search, search_data, sky_idxs=[sky_idx])
         batched_at_sky = [grid for grid in batched if grid.sky_idx == sky_idx]
         assert len(batched_at_sky) == len(alone)
         for batched_grid, alone_grid in zip(batched_at_sky, alone):
@@ -368,7 +377,7 @@ def test_a_sky_batch_scores_as_each_sky_point_alone(three_sky_search):
 
 def test_harmonics_per_batch_leave_the_statistic_unchanged(small_search):
     """Each batch at its own harmonics scores as every batch at the layout's j_max."""
-    _, band_search = small_search
+    search_data, band_search = small_search
     layout = band_search.layout
     assert any(batch.j_max < layout.j_max for batch in layout.template_batches), (
         "every batch needs j_max, so there is nothing to cut"
@@ -380,8 +389,8 @@ def test_harmonics_per_batch_leave_the_statistic_unchanged(small_search):
             batch._replace(j_max=layout.j_max) for batch in layout.template_batches
         ]
     )
-    per_batch = top_template_list(band_search)
-    full = top_template_list(full_search)
+    per_batch = top_template_list(band_search, search_data)
+    full = top_template_list(full_search, search_data)
     assert len(per_batch) == len(full)
     for per_batch_grid, full_grid in zip(per_batch, full):
         np.testing.assert_allclose(
@@ -407,16 +416,16 @@ def multi_reference_search(small_search):
 def test_band_trim_leaves_the_statistic_unchanged(multi_reference_search):
     """Each reference transforming only its windows' bins scores as the whole band."""
     search_data, band_search = multi_reference_search
-    n_band_bins = search_data.n_band_bins
+    n_band = search_data.n_band
     layout = band_search.layout
     starts = np.asarray(layout.transformed_start_idxs)
     windows = np.asarray(layout.window_start_idxs)
     n_padded_bins = layout.bin_offsets.shape[0] + layout.n_pad
     assert (starts >= 0).all()
-    assert (starts + layout.n_transformed_bins <= n_band_bins).all()
+    assert (starts + layout.n_transformed_bins <= n_band).all()
     assert (windows >= 0).all()
     assert (windows + n_padded_bins <= layout.n_transformed_bins).all()
-    assert layout.n_transformed_bins < n_band_bins, (
+    assert layout.n_transformed_bins < n_band, (
         "the band holds only the windows, so there is nothing to trim"
     )
     assert layout.doppler_references.size > 1, (
@@ -428,12 +437,12 @@ def test_band_trim_leaves_the_statistic_unchanged(multi_reference_search):
     untrimmed_search = copy.copy(band_search)
     untrimmed_search.layout = layout._replace(
         transformed_start_idxs=jnp.zeros_like(layout.transformed_start_idxs),
-        n_transformed_bins=n_band_bins,
+        n_transformed_bins=n_band,
         window_start_idxs=layout.window_start_idxs
         + layout.transformed_start_idxs[layout.doppler_reference_idxs],
     )
-    trimmed = top_template_list(band_search)
-    untrimmed = top_template_list(untrimmed_search)
+    trimmed = top_template_list(band_search, search_data)
+    untrimmed = top_template_list(untrimmed_search, search_data)
     assert len(trimmed) == len(untrimmed)
     for trimmed_grid, untrimmed_grid in zip(trimmed, untrimmed):
         np.testing.assert_allclose(

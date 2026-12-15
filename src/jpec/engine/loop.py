@@ -28,11 +28,9 @@ from jpec.engine.transform import (
 
 
 class BandSearch:
-    """A template bank searched on one loaded band.
+    """A template bank laid out on one band, to search data loaded on that band.
 
     Attributes:
-        search_data: The loaded band searched. It may be replaced by one that
-            `SearchData.with_injection` gives, on the same band and SFT times.
         config: How the search loop batches its work.
         n_top: Number of templates each match keeps per toplist.
         layout: Where the bank's templates read from the band, and their batches.
@@ -49,9 +47,11 @@ class BandSearch:
     def __init__(
         self,
         bank: TemplateBank,
-        search_data: SearchData,
         config: SearchLoopConfig,
         *,
+        freq_low: float,
+        n_band: int,
+        times: Float[np.ndarray, " n_sft"],
         n_top: int,
         toplist_f0_edges: Float[np.ndarray, " n_toplist_edge"],
     ) -> None:
@@ -59,18 +59,19 @@ class BandSearch:
 
         Args:
             bank: The template bank searched.
-            search_data: The loaded band searched.
             config: How the search loop batches its work.
+            freq_low: Frequency of the band's first bin [Hz].
+            n_band: Number of frequency bins in the band.
+            times: SFT midpoints from the epoch `phi_b` is quoted at [s].
             n_top: Number of templates each match keeps per toplist.
             toplist_f0_edges: Edges of the toplists' f0 intervals [Hz], low to high.
         """
-        self.search_data = search_data
         self.config = config
         self.n_top = n_top
         self.layout = bank_layout(
             bank,
-            freq_low=search_data.freq_low,
-            n_band_bins=search_data.n_band_bins,
+            freq_low=freq_low,
+            n_band=n_band,
             n_f0_bin_fractions=config.n_f0_bin_fractions,
             period_batch_size=config.period_batch_size,
             harmonic_fraction=config.harmonic_fraction,
@@ -96,7 +97,7 @@ class BandSearch:
             batch_size=config.modulation_depth_batch_size,
         )
         self.modulation_grid = modulation_grid(
-            times=search_data.times,
+            times=times,
             omega=layout.omega,
             j_max=layout.max_batch_j_max,
         )
@@ -105,45 +106,56 @@ class BandSearch:
         ]
 
     def doppler_correct(
-        self, sky_idx: int
+        self, search_data: SearchData, sky_idx: int
     ) -> Float[Array, "n_ref n_sft n_transformed_bin"]:
         """Correct the band toward one sky point at every Doppler reference.
 
         Args:
+            search_data: The data searched, loaded on the band the bank is laid
+                out on.
             sky_idx: Index of the sky point in the bank.
 
         Returns:
             The weighted excess power at each Doppler reference, over the bins the
                 transform reads.
         """
-        search_data = self.search_data
         layout = self.layout
         alpha = float(layout.bank.alpha[sky_idx])
         delta = float(layout.bank.delta[sky_idx])
-        return weighted_excess_power_per_reference(
-            sft_time_series=search_data.sft_time_series,
-            floor=search_data.floor,
-            velocity_per_detector=search_data.velocity_per_detector,
-            doppler_references=layout.doppler_references,
-            transformed_start_idxs=layout.transformed_start_idxs,
-            n_transformed_bins=layout.n_transformed_bins,
-            tsft=search_data.tsft,
-            alpha=alpha,
-            delta=delta,
-            sft_weights=search_data.sft_weights(alpha, delta),
-            mean_power=search_data.mean_power,
-        )
+        sft_weights = search_data.sft_weights(alpha, delta)
+        detector_powers = []
+        for name, sft in search_data.sfts.items():
+            detector_power = weighted_excess_power_per_reference(
+                sft_time_series=search_data.sft_time_series[name],
+                floor=search_data.floor[name],
+                velocity=sft.velocity,
+                doppler_references=layout.doppler_references,
+                transformed_start_idxs=layout.transformed_start_idxs,
+                n_transformed_bins=layout.n_transformed_bins,
+                tsft=search_data.tsft,
+                alpha=alpha,
+                delta=delta,
+                sft_weights=sft_weights[name],
+                mean_power=search_data.mean_power[name],
+            )
+            detector_powers.append(detector_power)
+        # the detectors joined along the SFT axis, in the order of the SFT times
+        weighted_excess_power = jnp.concatenate(detector_powers, axis=1)
+        return weighted_excess_power
 
     def modulation_spectrum(
         self,
         weighted_excess_power: Float[Array, "n_sky n_ref n_sft n_transformed_bin"],
         sky_idxs: Int[np.ndarray, " n_sky"],
+        *,
+        position: Float[Array, "n_sft 3"],
     ) -> Complex[Array, "n_sky n_ref n_nu n_transformed_bin"]:
         """Transform a sky batch along time, for every trial period at once.
 
         Args:
             weighted_excess_power: The Doppler-corrected band of each sky point.
             sky_idxs: Indices of the sky points in the bank.
+            position: Detector position `r/c` at each SFT [s].
 
         Returns:
             The modulation spectrum at each sky point and Doppler reference.
@@ -151,7 +163,7 @@ class BandSearch:
         bank = self.layout.bank
         grid = self.modulation_grid
         solar_roemer_delays = solar_roemer_delay(
-            self.search_data.position,
+            position,
             alpha=jnp.asarray(bank.alpha[sky_idxs]),
             delta=jnp.asarray(bank.delta[sky_idxs]),
         )
@@ -308,6 +320,7 @@ class BandSearch:
 
     def search_sky_batch(
         self,
+        search_data: SearchData,
         sky_idxs: Int[np.ndarray, " n_sky"],
         *,
         template_mask: TemplateMask,
@@ -315,6 +328,8 @@ class BandSearch:
         """Search a batch of sky points and yield each match's top templates.
 
         Args:
+            search_data: The data searched, loaded on the band the bank is laid
+                out on.
             sky_idxs: Indices of the sky points in the bank, all of one omega^2 class.
             template_mask: Which of the bank's templates are searched.
 
@@ -332,10 +347,12 @@ class BandSearch:
         f0_mask = jnp.asarray(template_mask.f0_mask)
         omega2_class = int(bank.omega2_class[sky_idxs[0]])
         weighted_excess_power = jnp.stack(
-            [self.doppler_correct(int(sky_idx)) for sky_idx in sky_idxs]
+            [self.doppler_correct(search_data, int(sky_idx)) for sky_idx in sky_idxs]
         )
         spectrum = self.modulation_spectrum(
-            weighted_excess_power=weighted_excess_power, sky_idxs=sky_idxs
+            weighted_excess_power=weighted_excess_power,
+            sky_idxs=sky_idxs,
+            position=search_data.position,
         )
         sky_shifts = [self.layout.sky_shifts(int(sky_idx)) for sky_idx in sky_idxs]
         previous_unpack = None

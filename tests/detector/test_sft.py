@@ -30,17 +30,17 @@ def timestamps() -> np.ndarray:
 def written(tmp_path_factory):
     """Two detectors' worth of Gaussian-noise SFTs, written to disk with LAL."""
     outdir = tmp_path_factory.mktemp("sfts")
-    n_band_bins = int(BAND * TSFT)
+    n_band = int(BAND * TSFT)
     rng = np.random.default_rng(0)
     for detector_name in ("H1", "L1"):
-        sfts = lalpulsar.CreateSFTVector(SEGMENTS, n_band_bins)
+        sfts = lalpulsar.CreateSFTVector(SEGMENTS, n_band)
         for sft, start in zip(sfts.data, timestamps()):
             sft.name = detector_name
             sft.epoch = lal.LIGOTimeGPS(float(start))
             sft.f0 = F0 - BAND / 2.0
             sft.deltaF = 1.0 / TSFT
             sft.data.data[:] = (
-                rng.standard_normal(n_band_bins) + 1j * rng.standard_normal(n_band_bins)
+                rng.standard_normal(n_band) + 1j * rng.standard_normal(n_band)
             ).astype(np.complex64)
         span = int(timestamps()[-1] + TSFT - TSTART)
         path = outdir / (

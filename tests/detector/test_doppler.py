@@ -101,9 +101,9 @@ def test_correction_is_the_projected_shift(data, velocity):
     assert moved.dtype == data.sft_data.dtype
     floor = jnp.full(data.sft_data.shape, 2.0)
     corrected_sft_power = doppler_corrected_power(
-        [sft_time_series],
-        floor=[floor],
-        velocity_per_detector=[jnp.asarray(velocity)],
+        sft_time_series,
+        floor=floor,
+        velocity=jnp.asarray(velocity),
         tsft=data.tsft,
         alpha=ALPHA,
         delta=DELTA,

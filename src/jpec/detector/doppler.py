@@ -87,7 +87,7 @@ def shift_spectrum(
 ) -> Complex[Array, "n_sft n_band"]:
     """Correct the spectrum for Doppler shift, moving bin `k + dk` to bin `k`.
 
-        Y[k] = X[k + dk],  by  y[m] = x[m] exp(-2 pi i dk m / n_band_bins)
+        Y[k] = X[k + dk],  by  y[m] = x[m] exp(-2 pi i dk m / n_band)
 
     The phase factor multiplies the inverse transform of the band, not the strain, so
     the shift is circular within the band: anything pushed past the top edge
@@ -103,18 +103,18 @@ def shift_spectrum(
     Returns:
         The shifted spectrum, in `sft_time_series.dtype`.
     """
-    n_band_bins = sft_time_series.shape[-1]
-    sample_idxs = jnp.arange(n_band_bins)
-    phase = jnp.exp(-2j * jnp.pi * shift[:, None] * sample_idxs[None, :] / n_band_bins)
+    n_band = sft_time_series.shape[-1]
+    sample_idxs = jnp.arange(n_band)
+    phase = jnp.exp(-2j * jnp.pi * shift[:, None] * sample_idxs[None, :] / n_band)
     shifted_x_n = sft_time_series * phase.astype(sft_time_series.dtype)
     return jnp.fft.fft(shifted_x_n, axis=-1).astype(sft_time_series.dtype)
 
 
 def doppler_corrected_power(
-    sft_time_series: list[Complex[Array, "n_sft n_band"]],
+    sft_time_series: Complex[Array, "n_sft n_band"],
     *,
-    floor: list[Float[Array, "n_sft n_band"]],
-    velocity_per_detector: list[Float[Array, "n_sft 3"]],
+    floor: Float[Array, "n_sft n_band"],
+    velocity: Float[Array, "n_sft 3"],
     tsft: float,
     alpha: Scalar,
     delta: Scalar,
@@ -128,35 +128,29 @@ def doppler_corrected_power(
     position.
 
     Args:
-        sft_time_series: Inverse transform of the scaled SFT amplitudes' band, per
-            detector.
-        floor: Mean noise power in each SFT and bin, per detector.
-        velocity_per_detector: Detector velocity `v/c` at each SFT, per detector.
+        sft_time_series: Inverse transform of the scaled SFT amplitudes' band.
+        floor: Mean noise power in each SFT and bin.
+        velocity: Detector velocity `v/c` at each SFT.
         tsft: SFT length [s].
         alpha: Right ascension [rad].
         delta: Declination [rad].
         doppler_reference: Frequency the Doppler shift is taken at [Hz].
 
     Returns:
-        Normalized power at each SFT of every detector, concatenated, the full band
-        wide.
+        Normalized power at each SFT, the full band wide.
     """
     alpha, delta = jnp.reshape(alpha, (1,)), jnp.reshape(delta, (1,))
-    planes = []
-    for detector_time_series, detector_floor, detector_velocity in zip(
-        sft_time_series, floor, velocity_per_detector, strict=True
-    ):
-        v_dot_n = line_of_sight_velocity(detector_velocity, alpha=alpha, delta=delta)[0]
-        shift = doppler_reference * v_dot_n * tsft
-        corrected = shift_spectrum(detector_time_series, shift=shift)
-        planes.append(2.0 * jnp.abs(corrected) ** 2 / detector_floor)
-    return jnp.concatenate(planes)
+    v_dot_n = line_of_sight_velocity(velocity, alpha=alpha, delta=delta)[0]
+    shift = doppler_reference * v_dot_n * tsft
+    corrected = shift_spectrum(sft_time_series, shift=shift)
+    power = 2.0 * jnp.abs(corrected) ** 2 / floor
+    return power
 
 
 def doppler_corrected_mean_power(
-    mean_power: list[Float[Array, " n_band"]],
+    mean_power: Float[Array, " n_band"],
     *,
-    velocity_per_detector: list[Float[Array, "n_sft 3"]],
+    velocity: Float[Array, "n_sft 3"],
     tsft: float,
     alpha: Scalar,
     delta: Scalar,
@@ -172,9 +166,9 @@ def doppler_corrected_mean_power(
     Doppler shift in bins, `shift[n] = doppler_reference * (v[n] . n_hat) * tsft`.
 
     Args:
-        mean_power: Normalized power averaged over the SFTs, per detector, in the
+        mean_power: Normalized power averaged over the detector's SFTs, in the
             detector frame.
-        velocity_per_detector: Detector velocity `v/c` at each SFT, per detector.
+        velocity: Detector velocity `v/c` at each SFT.
         tsft: SFT length [s].
         alpha: Right ascension [rad].
         delta: Declination [rad].
@@ -183,27 +177,20 @@ def doppler_corrected_mean_power(
         n_bins: Number of bins returned, from `start_idx` on.
 
     Returns:
-        `expected`, a row per SFT, the detectors concatenated, and a column per bin,
-        `n_bins` of them from `start_idx`.
+        `expected`, a row per SFT and a column per bin, `n_bins` of them from
+        `start_idx`.
     """
     alpha, delta = jnp.reshape(alpha, (1,)), jnp.reshape(delta, (1,))
-    planes = []
-    for detector_mean_power, detector_velocity in zip(
-        mean_power, velocity_per_detector, strict=True
-    ):
-        n_band_bins = detector_mean_power.shape[0]
-        bin_idxs = start_idx + jnp.arange(n_bins)
-        v_dot_n = line_of_sight_velocity(detector_velocity, alpha=alpha, delta=delta)[0]
-        shift = doppler_reference * v_dot_n * tsft
-        # fractional bins of the detector-frame spectrum each corrected bin reads,
-        # held at the band's first and last bin
-        shifted_bins = jnp.clip(bin_idxs[None, :] + shift[:, None], 0, n_band_bins - 1)
-        # linear interpolation between the two band bins around each read
-        low_idxs = jnp.clip(
-            jnp.floor(shifted_bins).astype(jnp.int32), 0, n_band_bins - 2
-        )
-        low_power = detector_mean_power[low_idxs]
-        high_power = detector_mean_power[low_idxs + 1]
-        planes.append(low_power + (shifted_bins - low_idxs) * (high_power - low_power))
-    expected = jnp.concatenate(planes)
+    n_band = mean_power.shape[0]
+    bin_idxs = start_idx + jnp.arange(n_bins)
+    v_dot_n = line_of_sight_velocity(velocity, alpha=alpha, delta=delta)[0]
+    shift = doppler_reference * v_dot_n * tsft
+    # fractional bins of the detector-frame spectrum each corrected bin reads,
+    # held at the band's first and last bin
+    shifted_bins = jnp.clip(bin_idxs[None, :] + shift[:, None], 0, n_band - 1)
+    # linear interpolation between the two band bins around each read
+    low_idxs = jnp.clip(jnp.floor(shifted_bins).astype(jnp.int32), 0, n_band - 2)
+    low_power = mean_power[low_idxs]
+    high_power = mean_power[low_idxs + 1]
+    expected = low_power + (shifted_bins - low_idxs) * (high_power - low_power)
     return expected

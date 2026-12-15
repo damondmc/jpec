@@ -10,9 +10,9 @@ from jpec.detector.doppler import doppler_corrected_mean_power, doppler_correcte
 
 @partial(jax.jit, static_argnames="n_transformed_bins")
 def weighted_excess_power_per_reference(
-    sft_time_series: list[Complex[Array, "n_sft n_band"]],
-    floor: list[Float[Array, "n_sft n_band"]],
-    velocity_per_detector: list[Float[Array, "n_sft 3"]],
+    sft_time_series: Complex[Array, "n_sft n_band"],
+    floor: Float[Array, "n_sft n_band"],
+    velocity: Float[Array, "n_sft 3"],
     doppler_references: Float[Array, " n_ref"],
     transformed_start_idxs: Int[Array, " n_ref"],
     *,
@@ -21,28 +21,27 @@ def weighted_excess_power_per_reference(
     alpha: float,
     delta: float,
     sft_weights: Float[Array, " n_sft"],
-    mean_power: list[Float[Array, " n_band"]],
+    mean_power: Float[Array, " n_band"],
 ) -> Float[Array, "n_ref n_sft n_transformed_bin"]:
-    """The weighted excess power `P[n, k]` of one sky position, per Doppler reference.
+    """One detector's weighted excess power `P[n, k]` toward a sky position.
 
         P[n, k] = w[n] (power[n, k] - mean power[n, k])
 
-    with `w[n]` the SFT's weight, and the power and its detector's time-averaged
-    spectrum both Doppler-corrected.
+    at each Doppler reference, with `w[n]` the SFT's weight, and the power and the
+    detector's time-averaged spectrum both Doppler-corrected.
 
     Args:
-        sft_time_series: Inverse transform of the band, per detector.
-        floor: Mean noise power in each SFT and bin, per detector.
-        velocity_per_detector: Detector velocity `v/c` at each SFT, per detector.
+        sft_time_series: Inverse transform of each SFT's band.
+        floor: Mean noise power in each SFT and bin.
+        velocity: Detector velocity `v/c` at each SFT.
         doppler_references: Frequencies the Doppler shift is taken at [Hz].
         transformed_start_idxs: First band bin each reference keeps.
         n_transformed_bins: Number of bins each reference keeps from its first.
         tsft: SFT length [s].
         alpha: Right ascension [rad].
         delta: Declination [rad].
-        sft_weights: Weight of each SFT toward the sky position, the detectors
-            concatenated.
-        mean_power: Normalized power averaged over the SFTs, per detector, in the
+        sft_weights: Weight of each SFT toward the sky position.
+        mean_power: Normalized power averaged over the detector's SFTs, in the
             detector frame.
 
     Returns:
@@ -55,7 +54,7 @@ def weighted_excess_power_per_reference(
         power = doppler_corrected_power(
             sft_time_series,
             floor=floor,
-            velocity_per_detector=velocity_per_detector,
+            velocity=velocity,
             tsft=tsft,
             alpha=alpha,
             delta=delta,
@@ -66,7 +65,7 @@ def weighted_excess_power_per_reference(
         )
         expected_power = doppler_corrected_mean_power(
             mean_power,
-            velocity_per_detector=velocity_per_detector,
+            velocity=velocity,
             tsft=tsft,
             alpha=alpha,
             delta=delta,

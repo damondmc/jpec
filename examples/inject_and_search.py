@@ -24,7 +24,6 @@ from jpec.engine.loop import BandSearch
 from jpec.injection.signal import (
     Injection,
     Orientation,
-    sft_with_simulated_signal,
     simulated_signal_sft_data,
 )
 from jpec.noise.floor import noise_floor
@@ -66,6 +65,7 @@ FIGURE = Path(__file__).with_name("inject_and_search.png")
 
 def top_candidates(
     band_search: BandSearch,
+    search_data: SearchData,
     search_loop_config: SearchLoopConfig,
     n_toplist: int,
 ) -> list[Candidate]:
@@ -73,6 +73,7 @@ def top_candidates(
 
     Args:
         band_search: The bank laid out on the band searched.
+        search_data: The data searched.
         search_loop_config: How the search loop batches its work.
         n_toplist: Templates kept.
 
@@ -85,7 +86,9 @@ def top_candidates(
     for sky_idxs in layout.sky_batches(
         search_loop_config.sky_batch_size, template_mask.sky_mask
     ):
-        for top in band_search.search_sky_batch(sky_idxs, template_mask=template_mask):
+        for top in band_search.search_sky_batch(
+            search_data, sky_idxs, template_mask=template_mask
+        ):
             toplist.add_top(top)
     return toplist.descending(layout.bank)
 
@@ -123,31 +126,29 @@ def main() -> None:
         max_modulation_depth=bank.max_modulation_depth,
         tsft=TSFT,
     )
-    n_band_bins = round((freq_high - freq_low) * TSFT)
+    n_band = round((freq_high - freq_low) * TSFT)
     detector_keys = jax.random.split(jax.random.key(0), len(DETECTORS))
-    noise_sfts = [
-        gaussian_noise_series_sft(
+    # the noise per detector, its floor taken before the injection, as jpec
+    # sensitivity takes it
+    noise_sfts, floor = {}, {}
+    for detector_name, detector_key in zip(DETECTORS, detector_keys):
+        noise_sft = gaussian_noise_series_sft(
             timestamps[detector_name],
             Detector(detector_name),
             key=detector_key,
             freq_low=freq_low,
-            n_band_bins=n_band_bins,
+            n_band=n_band,
             tsft=TSFT,
             sqrt_sn=SQRT_SN,
             window=WINDOW,
             rate=RATE,
         )
-        for detector_name, detector_key in zip(DETECTORS, detector_keys)
-    ]
-    # the floor taken before the injection, as jpec sensitivity takes it
-    floor = [
-        noise_floor(
-            jnp.asarray(sft.sft_power),
+        noise_sfts[detector_name] = noise_sft
+        floor[detector_name] = noise_floor(
+            jnp.asarray(noise_sft.sft_power),
             width=search_loop_config.floor_width,
             batch_size=search_loop_config.floor_batch_size,
         )
-        for sft in noise_sfts
-    ]
     noise_data = SearchData(noise_sfts, floor=floor, t_ref=t_ref)
 
     # the source, face on, injected at its sensitivity depth
@@ -155,44 +156,31 @@ def main() -> None:
         parameters=SOURCE, orientation=Orientation(cos_iota=1.0, psi=0.0)
     )
     h0 = noise_data.sqrt_sn / SENSITIVITY_DEPTH
-    signal_data = SearchData(
-        [
-            sft_with_simulated_signal(
-                sft,
-                np.asarray(simulated_signal_sft_data(sft, injection, t_ref=t_ref)),
-                h0=h0,
-            )
-            for sft in noise_sfts
-        ],
-        floor=floor,
-        t_ref=t_ref,
-    )
+    unit_injection_sfts = {}
+    for detector_name, noise_sft in noise_sfts.items():
+        unit_injection_sfts[detector_name] = np.asarray(
+            simulated_signal_sft_data(noise_sft, injection, t_ref=t_ref)
+        )
+    signal_data = noise_data.with_injection(unit_injection_sfts, h0=h0)
 
     # every template kept, in noise alone and with the injection
     sigma_s = float(null_sigma(noise_data.n_sfts, power_variance=1.0))
     # one toplist over every f0 point
     toplist_f0_edges = np.array([-np.inf, np.inf])
-    noise_candidates = top_candidates(
-        BandSearch(
-            bank,
-            noise_data,
-            search_loop_config,
-            n_top=bank.n_templates,
-            toplist_f0_edges=toplist_f0_edges,
-        ),
+    band_search = BandSearch(
+        bank,
         search_loop_config,
-        bank.n_templates,
+        freq_low=noise_data.freq_low,
+        n_band=noise_data.n_band,
+        times=noise_data.times,
+        n_top=bank.n_templates,
+        toplist_f0_edges=toplist_f0_edges,
+    )
+    noise_candidates = top_candidates(
+        band_search, noise_data, search_loop_config, bank.n_templates
     )
     signal_candidates = top_candidates(
-        BandSearch(
-            bank,
-            signal_data,
-            search_loop_config,
-            n_top=bank.n_templates,
-            toplist_f0_edges=toplist_f0_edges,
-        ),
-        search_loop_config,
-        bank.n_templates,
+        band_search, signal_data, search_loop_config, bank.n_templates
     )
     top = signal_candidates[0]
     print(

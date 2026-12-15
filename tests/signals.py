@@ -171,9 +171,9 @@ def search_data_harmonics(
     """Data `F[j, k]` at a point via the search loop, and its bin offsets from f0."""
     f0 = float(point.f0)
     sft_power = doppler_corrected_power(
-        [jnp.fft.ifft(jnp.asarray(sft.sft_data), axis=-1)],
-        floor=[floor],
-        velocity_per_detector=[jnp.asarray(velocity)],
+        jnp.fft.ifft(jnp.asarray(sft.sft_data), axis=-1),
+        floor=floor,
+        velocity=jnp.asarray(velocity),
         tsft=sft.tsft,
         alpha=float(point.alpha),
         delta=float(point.delta),

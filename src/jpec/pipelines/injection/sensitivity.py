@@ -8,10 +8,8 @@ Usage:
 
 import argparse
 import time
-from dataclasses import replace
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 
 from jpec.bank.template_bank import TemplateBank
@@ -53,6 +51,7 @@ def measure_sensitivity_depth(
     trials_config = setup.trials
     search_loop_config = setup.search_loop
 
+    # the noise band, its SFTs on the device, where each injection is added to them
     search_data = SearchData.load(
         setup.data,
         setup.files,
@@ -60,7 +59,7 @@ def measure_sensitivity_depth(
         setup.freq_high,
         floor_width=search_loop_config.floor_width,
         floor_batch_size=search_loop_config.floor_batch_size,
-    )
+    ).on_device()
 
     # sample the injection population
     prior = setup.parameter_space.prior()
@@ -104,17 +103,12 @@ def measure_sensitivity_depth(
     )
     band_search = BandSearch(
         bank,
-        search_data,
         search_loop_config,
+        freq_low=search_data.freq_low,
+        n_band=search_data.n_band,
+        times=search_data.times,
         n_top=1,
         toplist_f0_edges=np.array([-np.inf, np.inf]),
-    )
-    # the noise SFTs on the device once, each injection added to them there
-    noise_sfts = []
-    for sft in search_data.sfts:
-        noise_sfts.append(replace(sft, sft_data=jnp.asarray(sft.sft_data)))
-    noise_data = SearchData(
-        noise_sfts, floor=search_data.floor, t_ref=search_data.t_ref
     )
     # noise + h0 x signal over the loaded band, its floor taken before the injection,
     # then the bank's templates around the source, the top in-range one kept
@@ -122,13 +116,12 @@ def measure_sensitivity_depth(
     for injection_idx, (injection, injection_h0) in enumerate(
         zip(injections, h0, strict=True)
     ):
-        unit_injection_sfts = []
-        for noise_sft in noise_sfts:
-            unit_injection_sft = signal_sft_data(
+        unit_injection_sfts = {}
+        for name, noise_sft in search_data.sfts.items():
+            unit_injection_sfts[name] = signal_sft_data(
                 noise_sft, injection, t_ref=search_data.t_ref
             )
-            unit_injection_sfts.append(unit_injection_sft)
-        band_search.search_data = noise_data.with_injection(
+        injected_data = search_data.with_injection(
             unit_injection_sfts, h0=float(injection_h0)
         )
         template_mask = bank.templates_around(
@@ -143,7 +136,7 @@ def measure_sensitivity_depth(
         )
         for sky_idxs in sky_batches:
             for top in band_search.search_sky_batch(
-                sky_idxs, template_mask=template_mask
+                injected_data, sky_idxs, template_mask=template_mask
             ):
                 top_statistic[injection_idx] = max(
                     top_statistic[injection_idx], float(top.max_statistic[0])

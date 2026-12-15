@@ -72,24 +72,24 @@ def f0_interval_layout(
         max_modulation_depth=bank.max_modulation_depth,
         tsft=bank.tsft,
     )
-    n_band_bins = round((freq_high - freq_low) * tiling.tsft)
+    n_band = round((freq_high - freq_low) * tiling.tsft)
     layout = bank_layout(
         bank,
         freq_low=freq_low,
-        n_band_bins=n_band_bins,
+        n_band=n_band,
         n_f0_bin_fractions=search_loop_config.n_f0_bin_fractions,
         period_batch_size=search_loop_config.period_batch_size,
         harmonic_fraction=search_loop_config.harmonic_fraction,
         phase_mismatch=search_loop_config.phase_mismatch,
         doppler_mismatch=search_loop_config.doppler_mismatch,
     )
-    return layout, freq_low, freq_high, n_band_bins
+    return layout, freq_low, freq_high, n_band
 
 
 def search_memory_gb(
     layout: BankLayout,
     *,
-    n_band_bins: int,
+    n_band: int,
     n_sfts: int,
     sky_batch_size: int,
     f0_batch_size: int,
@@ -99,7 +99,7 @@ def search_memory_gb(
 
     Args:
         layout: Its bank laid out on the band.
-        n_band_bins: Number of bins of the band.
+        n_band: Number of bins of the band.
         n_sfts: Number of SFTs over every detector.
         sky_batch_size: Number of sky points per sky batch.
         f0_batch_size: Number of f0 points matched at once.
@@ -109,7 +109,7 @@ def search_memory_gb(
         Peak giga-bytes the search holds.
     """
     # the SFT time series and the floor
-    loaded_bytes = n_sfts * n_band_bins * (COMPLEX64_BYTES + FLOAT32_BYTES)
+    loaded_bytes = n_sfts * n_band * (COMPLEX64_BYTES + FLOAT32_BYTES)
     # the grid's first FFT frequency, kernel weights and factor per (omega^2 class,
     # period, harmonic)
     grid_bytes = grid.nu_idxs.size * (
@@ -130,7 +130,7 @@ def search_memory_gb(
     # building the stack: one reference's whole corrected band in flight per sky
     # point, and the transformed bins as returned, expanded and stacked
     doppler_correction_bytes = (
-        sky_batch_size * n_sfts * n_band_bins * FLOAT32_BYTES + 3 * stack_bytes
+        sky_batch_size * n_sfts * n_band * FLOAT32_BYTES + 3 * stack_bytes
     )
     # the modulation spectrum of the batch of sky points, at every reference
     spectrum_bytes = (
@@ -202,7 +202,7 @@ def search_memory_gb(
 def search_hours(
     layout: BankLayout,
     *,
-    n_band_bins: int,
+    n_band: int,
     n_sfts: int,
     rates: dict[str, float],
     grid: ModulationGrid,
@@ -211,7 +211,7 @@ def search_hours(
 
     Args:
         layout: Its bank laid out on the band.
-        n_band_bins: Number of bins of the band.
+        n_band: Number of bins of the band.
         n_sfts: Number of SFTs over every detector.
         rates: The `rates` of a jpec time-search result.
         grid: The search's modulation grid.
@@ -222,7 +222,7 @@ def search_hours(
     n_doppler_refs = layout.doppler_references.size
     # once per sky point, at every reference
     doppler_seconds = (
-        n_doppler_refs * n_sfts * n_band_bins * rates["doppler_correction"]
+        n_doppler_refs * n_sfts * n_band * rates["doppler_correction"]
     )
     # once per sky point, at every reference: the SFTs spread and the time grid
     # transformed, per bin
@@ -323,7 +323,7 @@ def run(args: argparse.Namespace) -> None:
         for tiling_idx, (tiling, (period_low, period_high)) in enumerate(
             zip(tilings, period_ranges, strict=True)
         ):
-            layout, freq_low, freq_high, n_band_bins = f0_interval_layout(
+            layout, freq_low, freq_high, n_band = f0_interval_layout(
                 tiling,
                 job_f0_low,
                 job_f0_high,
@@ -338,7 +338,7 @@ def run(args: argparse.Namespace) -> None:
             )
             memory_gb = search_memory_gb(
                 layout,
-                n_band_bins=n_band_bins,
+                n_band=n_band,
                 n_sfts=n_sfts,
                 sky_batch_size=search_loop_config.sky_batch_size,
                 f0_batch_size=search_loop_config.f0_batch_size,
@@ -348,7 +348,7 @@ def run(args: argparse.Namespace) -> None:
             if rates is not None:
                 hours = search_hours(
                     layout,
-                    n_band_bins=n_band_bins,
+                    n_band=n_band,
                     n_sfts=n_sfts,
                     rates=rates,
                     grid=grid,

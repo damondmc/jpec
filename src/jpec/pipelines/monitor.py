@@ -231,19 +231,18 @@ class RunLogger:
         Args:
             search_data: The band as loaded.
         """
-        first_detector_sfts = search_data.sfts[0]
         sfts_per_detector = ", ".join(
-            f"{sft.detector.name} {sft.n_sfts}" for sft in search_data.sfts
+            f"{name} {sft.n_sfts}" for name, sft in search_data.sfts.items()
         )
-        freq_low = first_detector_sfts.freq_low
-        freq_high = freq_low + search_data.n_band_bins / search_data.tsft
+        freq_low = search_data.freq_low
+        freq_high = freq_low + search_data.n_band / search_data.tsft
         self.info(f"Loaded band: [{freq_low:.5f}, {freq_high:.5f}] Hz")
-        self.info(f"Frequency bins loaded: {search_data.n_band_bins}")
+        self.info(f"Frequency bins loaded: {search_data.n_band}")
         self.info(f"SFTs per detector: {sfts_per_detector}")
         self.info(
             f"SFT length: {search_data.tsft:.0f} s, "
-            f"{first_detector_sfts.window.kind} window "
-            f"beta {first_detector_sfts.window.beta}"
+            f"{search_data.window.kind} window "
+            f"beta {search_data.window.beta}"
         )
         self.info(f"Reference time: {search_data.t_ref:.0f}")
         self.info(f"Noise sqrt(Sn): {search_data.sqrt_sn:.4e} /sqrt(Hz)")

@@ -73,8 +73,10 @@ def run(args: argparse.Namespace) -> None:
     # the job's band search, toplists included, as jpec search builds it
     band_search = BandSearch(
         bank,
-        search_data,
         search_loop_config,
+        freq_low=search_data.freq_low,
+        n_band=search_data.n_band,
+        times=search_data.times,
         n_top=setup.n_toplist,
         toplist_f0_edges=np.asarray(setup.toplist_f0_edges(job_setup)),
     )
@@ -99,10 +101,15 @@ def run(args: argparse.Namespace) -> None:
     period_depth_mask = jnp.ones((period_batch_size, n_batch_depths), dtype=bool)
     f0_mask = jnp.asarray(template_mask.f0_mask)
 
-    doppler_correct = partial(band_search.doppler_correct, sky_idx=int(sky_idxs[0]))
+    doppler_correct = partial(
+        band_search.doppler_correct, search_data, sky_idx=int(sky_idxs[0])
+    )
     doppler_seconds = mean_seconds(doppler_correct, repeats=args.repeats)
     weighted_excess_power = jnp.stack(
-        [band_search.doppler_correct(int(sky_idx)) for sky_idx in sky_idxs]
+        [
+            band_search.doppler_correct(search_data, int(sky_idx))
+            for sky_idx in sky_idxs
+        ]
     )
     n_transformed_bins = int(weighted_excess_power.shape[-1])
 
@@ -110,6 +117,7 @@ def run(args: argparse.Namespace) -> None:
         band_search.modulation_spectrum,
         weighted_excess_power=weighted_excess_power,
         sky_idxs=sky_idxs,
+        position=search_data.position,
     )
     spectrum_seconds = mean_seconds(modulation_spectrum, repeats=args.repeats)
     spectrum = modulation_spectrum()
@@ -209,7 +217,7 @@ def run(args: argparse.Namespace) -> None:
     spectrum_work = (search_data.n_sfts + n_fft) * n_transformed_bins
     rates = {
         "doppler_correction": stages["doppler correction"][0]
-        / (search_data.n_sfts * search_data.n_band_bins),
+        / (search_data.n_sfts * search_data.n_band),
         "modulation_spectrum": stages["modulation spectrum"][0] / spectrum_work,
         "data_harmonics": sum(data_harmonics_seconds)
         / (sky_batch_size * n_doppler_refs)
@@ -223,7 +231,7 @@ def run(args: argparse.Namespace) -> None:
         f"{period_batch_size}, {sky_batch_size} sky points per sky batch, "
         f"{n_batch_depths} modulation depths per batch, j_max {j_max}, "
         f"{n_window_bins} window bins + {layout.n_pad} for the f0 shifts, "
-        f"{search_data.n_band_bins} band bins, {n_transformed_bins} transformed, "
+        f"{search_data.n_band} band bins, {n_transformed_bins} transformed, "
         f"{search_data.n_sfts} SFTs, {n_doppler_refs} Doppler references, "
         f"{bank.alpha.size} sky points"
     )
@@ -258,7 +266,7 @@ def run(args: argparse.Namespace) -> None:
             "j_max": j_max,
             "n_window_bins": n_window_bins,
             "n_pad": layout.n_pad,
-            "n_band_bins": search_data.n_band_bins,
+            "n_band": search_data.n_band,
             "n_transformed_bins": n_transformed_bins,
             "n_sfts": search_data.n_sfts,
             "n_doppler_references": n_doppler_refs,
