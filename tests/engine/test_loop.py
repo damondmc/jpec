@@ -174,9 +174,7 @@ def three_sky_search(small_search):
     return search_data, band_search_on(search_data, three_sky_bank)
 
 
-def top_template_list(
-    band_search: BandSearch, search_data: SearchData, sky_idxs=(0,)
-):
+def top_template_list(band_search: BandSearch, search_data: SearchData, sky_idxs=(0,)):
     template_mask = band_search.layout.bank.all_templates()
     tops = band_search.search_sky_batch(
         search_data, np.asarray(sky_idxs), template_mask=template_mask
@@ -274,9 +272,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
                             bank.modulation_depth_at(np.asarray(depth_class))
                             * bank.tsft
                         )
-                        j_kept = [
-                            harmonic_count(float(depth)) for depth in depth_bins
-                        ]
+                        j_kept = [harmonic_count(float(depth)) for depth in depth_bins]
                         templates[fraction_idx, depth_class] = np.asarray(
                             template_harmonics_at_depths(
                                 jnp.asarray(

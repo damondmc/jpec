@@ -106,10 +106,7 @@ def run(args: argparse.Namespace) -> None:
     )
     doppler_seconds = mean_seconds(doppler_correct, repeats=args.repeats)
     weighted_excess_power = jnp.stack(
-        [
-            band_search.doppler_correct(search_data, int(sky_idx))
-            for sky_idx in sky_idxs
-        ]
+        [band_search.doppler_correct(search_data, int(sky_idx)) for sky_idx in sky_idxs]
     )
     n_transformed_bins = int(weighted_excess_power.shape[-1])
 

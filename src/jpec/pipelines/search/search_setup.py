@@ -213,9 +213,7 @@ def search_hours(
     """
     n_doppler_refs = layout.doppler_references.size
     # once per sky point, at every reference
-    doppler_seconds = (
-        n_doppler_refs * n_sfts * n_band * rates["doppler_correction"]
-    )
+    doppler_seconds = n_doppler_refs * n_sfts * n_band * rates["doppler_correction"]
     # once per sky point, at every reference: the SFTs spread and the time grid
     # transformed, per bin
     spectrum_seconds = (
