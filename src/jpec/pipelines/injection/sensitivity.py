@@ -59,7 +59,7 @@ def measure_sensitivity_depth(
         setup.freq_high,
         floor_width=search_loop_config.floor_width,
         floor_batch_size=search_loop_config.floor_batch_size,
-    ).on_device()
+    ).to_jax_device()
 
     # sample the injection population
     prior = setup.parameter_space.prior()

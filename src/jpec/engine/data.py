@@ -142,7 +142,7 @@ class SearchData:
         search_data = SearchData(sfts, floor=floor, t_ref=self.t_ref)
         return search_data
 
-    def on_device(self) -> "SearchData":
+    def to_jax_device(self) -> "SearchData":
         """This band with its SFT amplitudes held on the device."""
         sfts = {}
         for name, sft in self.sfts.items():
