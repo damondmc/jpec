@@ -177,14 +177,13 @@ def search_memory_gb(
         * layout.bank.depth_shift_fractions.size
         * layout.bank.modulation_depth.size
     )
-    # the loop's placed template harmonics and their norms
+    # the loop's placed template harmonics
     template_bytes = (
         (layout.n_pad + 1)
         * n_templates
         * layout.j_max
         * n_padded_window_bins
         * COMPLEX64_BYTES
-        + n_templates * layout.j_max * FLOAT32_BYTES
     )
     # building the template table: about three unplaced tables in flight
     unplaced_template_bytes = (

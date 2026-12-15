@@ -40,8 +40,6 @@ class BandSearch:
         placed_template_harmonics: Each template's harmonics `tau[j, k]` at every
             bin fraction and whole-bin placement in a window `n_pad` bins wider,
             zero outside it, on the device.
-        template_norms_squared: Each template's squared norm over its first
-            harmonics, harmonic by harmonic, on the device.
         modulation_grid: Where the SFTs sit on the modulation spectrum's time grid
             and where each trial period's harmonics read it, per omega^2 class.
         f0_doppler_references: Frequency each base f0 point is Doppler-corrected at
@@ -86,18 +84,17 @@ class BandSearch:
         # every depth of every depth class, in bins, one row per class
         depth_classes = np.arange(bank.depth_shift_fractions.size)
         depth_bins = bank.modulation_depth_at(depth_classes) * bank.tsft
-        placed_harmonics, norms_squared = search_templates(
+        self.placed_template_harmonics = search_templates(
             bin_offsets=layout.bin_offsets,
             f0_bin_fractions=layout.f0_bin_fractions,
             modulation_depth_bins=depth_bins,
+            harmonic_fraction=config.harmonic_fraction,
             n_theta=layout.n_theta,
             j_max=layout.j_max,
             window=bank.window,
             n_pad=layout.n_pad,
             batch_size=config.modulation_depth_batch_size,
         )
-        self.placed_template_harmonics = placed_harmonics
-        self.template_norms_squared = norms_squared
         self.modulation_grid = modulation_grid(
             times=search_data.times,
             omega=layout.omega,
@@ -231,7 +228,6 @@ class BandSearch:
         max_statistic, phase_idxs = matched_filter_grid(
             data_harmonics=data_harmonics,
             placed_harmonics=self.placed_template_harmonics,
-            norms_squared=self.template_norms_squared,
             window_start_idxs=layout.window_start_idxs,
             group_f0_idxs=layout.group_f0_idxs,
             group_doppler_reference_idxs=layout.group_doppler_reference_idxs,
@@ -242,6 +238,7 @@ class BandSearch:
             whole_bin_shifts=sky_shifts.whole_bin_shifts[batch_idx],
             f0_bin_fraction_shifts=sky_shifts.f0_bin_fraction_shifts[batch_idx],
             depth_classes=sky_shifts.depth_classes[batch_idx],
+            n_f0_bin_fractions=layout.f0_bin_fractions.size,
             n_batch_depths=layout.n_batch_depths,
             n_phi=layout.n_phi,
             f0_batch_size=self.config.f0_batch_size,

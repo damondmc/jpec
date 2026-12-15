@@ -36,25 +36,25 @@ def test_phase_count_holds_the_phase_mismatch(modulation_depth_bins, phase_misma
     """A phase half a grid step from the signal's loses at most the phase mismatch."""
     window = Window(kind="tukey", beta=0.5)
     j_max = harmonic_count(modulation_depth_bins)
-    kept_j_max = math.ceil(HARMONIC_FRACTION * j_max)
+    j_kept = math.ceil(HARMONIC_FRACTION * j_max)
     tau = template_harmonics(
         arc_bin_offsets(modulation_depth_bins, pad_bins=ARC_PAD_BINS),
         modulation_depth_bins=modulation_depth_bins,
         n_theta=theta_sample_count(j_max),
         j_max=j_max,
         window=window,
-    )[:kept_j_max]
+    )[:j_kept]
     harmonic_power = np.asarray(jnp.sum(jnp.abs(tau) ** 2, axis=1))
     n_phi = phase_count(harmonic_power, phase_mismatch=phase_mismatch)
 
     # S at the grid point furthest from the signal's phase, pi / n_phi away
-    harmonics = np.arange(1, kept_j_max + 1)
+    harmonics = np.arange(1, j_kept + 1)
     worst_loss = 1.0 - float(
         (harmonic_power * np.cos(harmonics * np.pi / n_phi)).sum()
         / harmonic_power.sum()
     )
     assert worst_loss <= phase_mismatch
-    assert n_phi >= 2 * kept_j_max + 2
+    assert n_phi >= 2 * j_kept + 2
 
 
 @pytest.mark.parametrize("j_max", [1, 17, 64, 140, 256, 403])
@@ -71,7 +71,7 @@ def test_phase_count_is_an_even_product_of_small_primes(j_max):
 
 
 def test_template_harmonics_are_the_mean_normalized_transform(case: Case, theta):
-    """The /n in the transform, checked against the plane's rfft, with j = 0 dropped."""
+    """The plane's rfft with j = 0 dropped, scaled to unit norm."""
     offsets = arc_bin_offsets(case.modulation_depth_bins, pad_bins=ARC_PAD_BINS)
     plane = template_plane(
         offsets,
@@ -88,8 +88,27 @@ def test_template_harmonics_are_the_mean_normalized_transform(case: Case, theta)
         window=case.window,
     )
     assert case_template_harmonics.shape == (j_max, plane.shape[1])
-    expected = jnp.fft.rfft(plane, axis=0)[1 : j_max + 1] / theta.size
-    np.testing.assert_allclose(case_template_harmonics, expected, rtol=1e-14)
+    transform = jnp.fft.rfft(plane, axis=0)[1 : j_max + 1]
+    expected = transform / jnp.linalg.norm(transform)
+    np.testing.assert_allclose(case_template_harmonics, expected, rtol=1e-12)
+
+
+def test_template_keeps_its_first_harmonics_at_unit_norm(case: Case):
+    """Harmonics past `j_kept` are zero and the kept ones have unit norm."""
+    offsets = arc_bin_offsets(case.modulation_depth_bins, pad_bins=ARC_PAD_BINS)
+    j_max = harmonic_count(case.modulation_depth_bins)
+    j_kept = harmonic_count(case.modulation_depth_bins, harmonic_fraction=0.6)
+    template = template_harmonics(
+        offsets,
+        modulation_depth_bins=case.modulation_depth_bins,
+        n_theta=theta_sample_count(j_max),
+        j_max=j_max,
+        window=case.window,
+        j_kept=j_kept,
+    )
+    assert j_kept < j_max
+    assert not np.any(np.asarray(template[j_kept:]))
+    assert float(jnp.linalg.norm(template[:j_kept])) == pytest.approx(1.0)
 
 
 def test_template_harmonics_normalization(case: Case):

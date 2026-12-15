@@ -201,7 +201,7 @@ F = data_harmonics(
 
 # the matched filter: the overlap of data and template at each harmonic, then the
 # statistic over every orbital phase, read on the template's own phase grid
-overlap = jnp.einsum("jk,jk->j", jnp.conj(tau), F) / jnp.linalg.norm(tau)
+overlap = jnp.einsum("jk,jk->j", jnp.conj(tau), F)
 S = statistic_over_phase(overlap, n_phi=n_theta)
 phi_b = 2.0 * np.pi * int(jnp.argmax(S)) / n_theta
 print(f"top template at phi_b = {phi_b:.2f} rad; injected {signal.phi_b:.2f} rad")

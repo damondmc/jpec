@@ -1,6 +1,7 @@
 """Template harmonics tau[j, k], and how many harmonics and phases a template needs."""
 
 import math
+from typing import Optional
 
 import jax.numpy as jnp
 import numpy as np
@@ -11,16 +12,25 @@ from jpec.waveform.plane import template_plane
 from jpec.waveform.window import Window
 
 
-def harmonic_count(modulation_depth_bins: float) -> int:
-    """The highest orbital harmonic `j_max` that carries signal.
+def harmonic_count(
+    modulation_depth_bins: float, *, harmonic_fraction: float = 1.0
+) -> int:
+    """The highest orbital harmonic a template keeps.
+
+        j_kept = ceil(harmonic_fraction * j_max),   j_max = ceil(2 pi depth)
+
+    with `j_max` the highest harmonic that carries signal.
 
     Args:
         modulation_depth_bins: Half-width of the frequency arc [bins].
+        harmonic_fraction: Share of the harmonics carrying signal that is kept.
 
     Returns:
-        Highest harmonic carrying signal, at least 1.
+        Highest harmonic kept, at least 1.
     """
-    return max(math.ceil(2.0 * jnp.pi * modulation_depth_bins), 1)
+    j_max = max(math.ceil(2.0 * math.pi * modulation_depth_bins), 1)
+    j_kept = math.ceil(round(harmonic_fraction * j_max, 9))
+    return j_kept
 
 
 def theta_sample_count(j_max: int, *, oversample: int = 4) -> int:
@@ -95,6 +105,7 @@ def template_harmonics(
     n_theta: int,
     j_max: int,
     window: Window,
+    j_kept: Optional[Scalar] = None,
 ) -> Complex[Array, "n_harmonic n_freq"]:
     """`tau[j, k]`, the template the search matches against.
 
@@ -106,11 +117,13 @@ def template_harmonics(
         modulation_depth_bins: Half-width of the frequency arc [bins].
         n_theta: Number of orbital phases sampled, uniform over `[0, 2*pi)`; more than
             `2*j_max`.
-        j_max: Highest harmonic kept.
+        j_max: Highest harmonic returned.
         window: The window the SFTs were made with.
+        j_kept: Highest harmonic the template keeps, those above it zero;
+            `j_max` when not given.
 
     Returns:
-        `tau[j, k]` from harmonic 1 to `j_max`.
+        `tau[j, k]` from harmonic 1 to `j_max`, with `sum_jk |tau[j, k]|^2 = 1`.
     """
     theta = jnp.arange(n_theta) * (2.0 * jnp.pi / n_theta)
     plane = template_plane(
@@ -122,4 +135,9 @@ def template_harmonics(
     plane_harmonics = jnp.fft.rfft(plane, axis=0) / n_theta
     # j = 0 dropped, the mean power in each bin, which knows nothing about
     # the orbit and is where instrumental lines sit
-    return plane_harmonics[1 : j_max + 1]
+    harmonics = plane_harmonics[1 : j_max + 1]
+    if j_kept is not None:
+        is_kept = jnp.arange(1, j_max + 1) <= j_kept
+        harmonics = jnp.where(is_kept[:, None], harmonics, 0.0)
+    template = harmonics / jnp.linalg.norm(harmonics)
+    return template

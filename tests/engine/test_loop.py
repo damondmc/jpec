@@ -22,6 +22,7 @@ from jpec.engine.match import (
 from jpec.noise.floor import noise_floor
 from jpec.noise.gaussian import gaussian_noise_sft
 from jpec.params import Prior
+from jpec.waveform.harmonics import harmonic_count
 from jpec.waveform.window import Window
 
 # the O4a start [GPS s], and the one sky point the small search is at [rad]
@@ -219,7 +220,6 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
         max_statistic, phase_idxs = matched_filter_grid(
             data_harmonics=data_harmonics,
             placed_harmonics=band_search.placed_template_harmonics,
-            norms_squared=band_search.template_norms_squared,
             window_start_idxs=layout.window_start_idxs,
             group_f0_idxs=layout.group_f0_idxs,
             group_doppler_reference_idxs=layout.group_doppler_reference_idxs,
@@ -228,6 +228,7 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
             whole_bin_shifts=sky_shifts.whole_bin_shifts[batch_idx],
             f0_bin_fraction_shifts=sky_shifts.f0_bin_fraction_shifts[batch_idx],
             depth_classes=sky_shifts.depth_classes[batch_idx],
+            n_f0_bin_fractions=n_f0_bin_fractions,
             n_batch_depths=layout.n_batch_depths,
             n_phi=layout.n_phi,
             f0_batch_size=F0_BATCH_SIZE,
@@ -263,16 +264,21 @@ def test_each_shifted_template_scores_as_max_over_phase_alone(three_sky_search):
                         + shifted_fraction_idx // n_f0_bin_fractions
                     )
                     if (fraction_idx, depth_class) not in templates:
+                        depth_bins = (
+                            bank.modulation_depth_at(np.asarray(depth_class))
+                            * bank.tsft
+                        )
+                        j_kept = [
+                            harmonic_count(float(depth)) for depth in depth_bins
+                        ]
                         templates[fraction_idx, depth_class] = np.asarray(
                             template_harmonics_at_depths(
                                 jnp.asarray(
                                     layout.bin_offsets
                                     - layout.f0_bin_fractions[fraction_idx]
                                 ),
-                                jnp.asarray(
-                                    bank.modulation_depth_at(np.asarray(depth_class))
-                                    * bank.tsft
-                                ),
+                                jnp.asarray(depth_bins),
+                                jnp.asarray(j_kept),
                                 n_theta=layout.n_theta,
                                 j_max=layout.j_max,
                                 window=bank.window,

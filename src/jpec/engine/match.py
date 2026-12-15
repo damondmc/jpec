@@ -8,7 +8,7 @@ import numpy as np
 from jaxtyping import Array, Bool, Complex, Float, Int
 
 from jpec.stat.matched_filter import statistic_over_phase
-from jpec.waveform.harmonics import template_harmonics
+from jpec.waveform.harmonics import harmonic_count, template_harmonics
 from jpec.waveform.window import Window
 
 
@@ -16,6 +16,7 @@ from jpec.waveform.window import Window
 def template_harmonics_at_depths(
     bin_offsets: Float[Array, " n_freq"],
     modulation_depth_bins: Float[Array, " n_depth"],
+    j_kept: Int[Array, " n_depth"],
     *,
     n_theta: int,
     j_max: int,
@@ -27,8 +28,9 @@ def template_harmonics_at_depths(
     Args:
         bin_offsets: Bin centres, as offsets from f0 [bins].
         modulation_depth_bins: The modulation depths [bins].
+        j_kept: Highest harmonic each modulation depth's template keeps.
         n_theta: Number of orbital phases sampled.
-        j_max: Highest harmonic kept.
+        j_max: Highest harmonic returned.
         window: The window the SFTs were made with.
         batch_size: Number of modulation depths built at once.
 
@@ -37,17 +39,24 @@ def template_harmonics_at_depths(
     """
 
     def at_depth(
-        depth_bins: Float[Array, ""],
+        depth_bins: Float[Array, ""], depth_j_kept: Int[Array, ""]
     ) -> Complex[Array, "n_harmonic n_freq"]:
-        return template_harmonics(
+        template = template_harmonics(
             bin_offsets,
             modulation_depth_bins=depth_bins,
             n_theta=n_theta,
             j_max=j_max,
             window=window,
+            j_kept=depth_j_kept,
         )
+        return template
 
-    return jax.lax.map(at_depth, modulation_depth_bins, batch_size=batch_size)
+    templates = jax.lax.map(
+        lambda args: at_depth(*args),
+        (modulation_depth_bins, j_kept),
+        batch_size=batch_size,
+    )
+    return templates
 
 
 @partial(jax.jit, static_argnames="n_pad")
@@ -82,63 +91,47 @@ def placed_template_harmonics(
     )
 
 
-@jax.jit
-def template_norms_squared(
-    template_harmonics: Complex[
-        Array, "n_f0_bin_fraction n_class n_depth n_harmonic n_freq"
-    ],
-) -> Float[Array, "n_f0_bin_fraction n_class n_depth n_harmonic"]:
-    """Squared norm of each template over its first harmonics, harmonic by harmonic.
-
-        norms_squared[j] = sum_{j' <= j} sum_k |tau[j', k]|^2
-
-    Args:
-        template_harmonics: `tau[j, k]` per bin fraction, depth class and
-            modulation depth.
-
-    Returns:
-        The squared norm over harmonics 1 to `j + 1` at index `j`.
-    """
-    return jnp.cumsum(jnp.sum(jnp.abs(template_harmonics) ** 2, axis=-1), axis=-1)
-
-
 def search_templates(
     bin_offsets: Float[np.ndarray, " n_freq"],
     f0_bin_fractions: Float[np.ndarray, " n_f0_bin_fraction"],
     modulation_depth_bins: Float[np.ndarray, "n_class n_depth"],
     *,
+    harmonic_fraction: float,
     n_theta: int,
     j_max: int,
     window: Window,
     n_pad: int,
     batch_size: int,
-) -> tuple[
-    Complex[Array, "n_placement n_class n_depth n_harmonic n_padded_freq"],
-    Float[Array, "n_f0_bin_fraction n_class n_depth n_harmonic"],
-]:
-    """Every template's harmonics at each placement, and their squared norms.
+) -> Complex[Array, "n_placement n_class n_depth n_harmonic n_padded_freq"]:
+    """Every template's harmonics at each placement.
 
     Args:
         bin_offsets: Bin centres of a template window, as offsets from f0 [bins].
         f0_bin_fractions: Where in its frequency bin a template's f0 is built, from
             the bin's centre [bins].
         modulation_depth_bins: The modulation depths of each depth class [bins].
+        harmonic_fraction: Share of each modulation depth's harmonics kept.
         n_theta: Number of orbital phases sampled.
-        j_max: Highest harmonic kept.
+        j_max: Highest harmonic returned.
         window: The window the SFTs were made with.
         n_pad: Number of bins the window is widened by.
         batch_size: Number of modulation depths built at once.
 
     Returns:
-        The templates at every bin fraction and whole-bin placement, and each
-            template's squared norm over its first harmonics.
+        The templates at every bin fraction and whole-bin placement.
     """
+    j_kept = []
+    for depth_bins in modulation_depth_bins.ravel():
+        j_kept.append(
+            harmonic_count(float(depth_bins), harmonic_fraction=harmonic_fraction)
+        )
     # tau[j, k] per (bin fraction, depth class, modulation depth)
     templates_per_fraction = []
     for f0_bin_fraction in f0_bin_fractions:
         fraction_templates = template_harmonics_at_depths(
             bin_offsets=jnp.asarray(bin_offsets - f0_bin_fraction),
             modulation_depth_bins=jnp.asarray(modulation_depth_bins.ravel()),
+            j_kept=jnp.asarray(j_kept),
             n_theta=n_theta,
             j_max=j_max,
             window=window,
@@ -149,20 +142,18 @@ def search_templates(
         )
     templates = jnp.stack(templates_per_fraction)
     placed_harmonics = placed_template_harmonics(templates, n_pad=n_pad)
-    norms_squared = template_norms_squared(templates)
-    return placed_harmonics, norms_squared
+    return placed_harmonics
 
 
 @partial(
     jax.jit,
-    static_argnames=("n_batch_depths", "n_phi", "f0_batch_size"),
+    static_argnames=("n_f0_bin_fractions", "n_batch_depths", "n_phi", "f0_batch_size"),
 )
 def matched_filter_grid(
     data_harmonics: Complex[Array, "n_ref n_batch_period n_harmonic n_transformed_bin"],
     placed_harmonics: Complex[
         Array, "n_placement n_class n_depth n_harmonic n_padded_freq"
     ],
-    norms_squared: Float[Array, "n_f0_bin_fraction n_class n_depth n_harmonic"],
     window_start_idxs: Int[Array, " n_f0"],
     group_f0_idxs: Int[Array, "n_group n_member"],
     group_doppler_reference_idxs: Int[Array, " n_group"],
@@ -172,6 +163,7 @@ def matched_filter_grid(
     f0_bin_fraction_shifts: Int[Array, "n_batch_period n_batch_depth"],
     depth_classes: Int[Array, " n_batch_period"],
     *,
+    n_f0_bin_fractions: int,
     n_batch_depths: int,
     n_phi: int,
     f0_batch_size: int,
@@ -187,8 +179,6 @@ def matched_filter_grid(
         placed_harmonics: Each template's harmonics `tau[j, k]` at every bin
             fraction and whole-bin placement in a widened window, zero outside it,
             per depth class and modulation depth.
-        norms_squared: Each template's squared norm over harmonics 1 to `j + 1` at
-            index `j`, per bin fraction, depth class and modulation depth.
         window_start_idxs: First bin of each f0 point's template window, among its
             reference's transformed bins.
         group_f0_idxs: The f0 points of each (reference, bin fraction) group.
@@ -200,6 +190,7 @@ def matched_filter_grid(
         f0_bin_fraction_shifts: Bin fractions each (period, modulation depth) moves the
             f0 grid by, past the whole bins.
         depth_classes: The depth class of each period.
+        n_f0_bin_fractions: Number of bin fractions the templates are built at.
         n_batch_depths: Number of modulation depths matched.
         n_phi: Number of orbital phases the statistic is evaluated at.
         f0_batch_size: Number of f0 points matched at once.
@@ -209,7 +200,6 @@ def matched_filter_grid(
             per f0 point.
     """
     n_periods, j_max = data_harmonics.shape[1], data_harmonics.shape[2]
-    n_f0_bin_fractions = norms_squared.shape[0]
     n_padded_bins = placed_harmonics.shape[-1]
     depth_idxs = modulation_depth_start_idx + jnp.arange(n_batch_depths)
 
@@ -255,19 +245,10 @@ def matched_filter_grid(
         shifted_fraction_idxs = fraction_idx + f0_bin_fraction_shifts
         placed_idxs = shifted_fraction_idxs + n_f0_bin_fractions * whole_bin_shifts
         templates = period_templates(placed_idxs, depth_classes, depth_idxs)
-        norms = jnp.sqrt(
-            norms_squared[
-                placed_idxs % n_f0_bin_fractions,
-                depth_classes[:, None],
-                depth_idxs[None, :],
-                j_max - 1,
-            ]
-        )
-        # c[j] = sum_k conj(tau[j, k]) F[j, k] / ||tau|| at every (member, period,
-        # modulation depth)
-        coefficients = (
-            jnp.einsum("mpjk,pqjk->mpqj", member_data_harmonics, jnp.conj(templates))
-            / norms[None, :, :, None]
+        # c[j] = sum_k conj(tau[j, k]) F[j, k] at every (member, period, modulation
+        # depth)
+        coefficients = jnp.einsum(
+            "mpjk,pqjk->mpqj", member_data_harmonics, jnp.conj(templates)
         )
         statistic = jnp.vectorize(
             partial(statistic_over_phase, n_phi=n_phi), signature="(j)->(m)"

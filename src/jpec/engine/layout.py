@@ -544,14 +544,14 @@ def bank_layout(
     deepest_class_depth_bins = (
         bank.modulation_depth_at(np.asarray(bank.depth_shift_fractions.size - 1)) * tsft
     )
-    kept_depth_j_max = [
-        math.ceil(round(harmonic_fraction * harmonic_count(float(depth_bins)), 9))
+    depth_j_kept = [
+        harmonic_count(float(depth_bins), harmonic_fraction=harmonic_fraction)
         for depth_bins in deepest_class_depth_bins
     ]
     depth_j_max = np.array(
         [
-            min(HARMONIC_COUNT_STEP * math.ceil(kept / HARMONIC_COUNT_STEP), j_max)
-            for kept in kept_depth_j_max
+            min(HARMONIC_COUNT_STEP * math.ceil(j_kept / HARMONIC_COUNT_STEP), j_max)
+            for j_kept in depth_j_kept
         ]
     )
     # in range at any omega^2 class and any depth class, which each period takes
