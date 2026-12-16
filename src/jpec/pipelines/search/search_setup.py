@@ -38,6 +38,8 @@ from jpec.waveform.window import Window
 COMPLEX64_BYTES = 8
 FLOAT32_BYTES = 4
 INT32_BYTES = 4
+# giga-bytes added to the modelled arrays, for the FFT work areas and other scratch
+MEMORY_MARGIN_GB = 1.0
 
 
 def f0_interval_layout(
@@ -187,7 +189,8 @@ def search_memory_gb(
         spectrum_building_bytes,
         read_and_match_bytes,
     )
-    memory_gb = (loaded_bytes + template_bytes + grid_bytes + peak_stage_bytes) / GB
+    array_bytes = loaded_bytes + template_bytes + grid_bytes + peak_stage_bytes
+    memory_gb = array_bytes / GB + MEMORY_MARGIN_GB
     return memory_gb
 
 
